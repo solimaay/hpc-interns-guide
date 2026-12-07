@@ -1,26 +1,31 @@
 #!/usr/bin/env bash
-# inject-fault - plant a practice problem on this node, from the Linux course (days 1 to 5).
+# inject-fault.sh - plant a practice problem on this machine, from the Linux course (days 1 to 5).
 #
-# The instructor (or the learner) plants a problem WITH sudo. The learner then investigates
-# and fixes it WITHOUT sudo, as the normal user: the problems live in the learner's own
-# files, processes and cron jobs. Exercises that really need sudo for the fix are marked
-# [needs sudo] in the list and say so in their ticket.
+# One stand-alone file: copy it into the VM (for example to your home folder) and run it with bash.
+# The problem is planted WITH sudo. You then investigate and fix it WITHOUT sudo, as your normal
+# user: the problems live in your own files, processes and cron jobs. Exercises that really need
+# sudo for the fix are marked [needs sudo] in the list and say so in their ticket.
 #
-#   inject-fault list                  the exercises, by course day (no sudo)
-#   sudo inject-fault random           plant a random one that needs NO sudo to fix (name hidden)
-#   sudo inject-fault <name>           plant a named one (see: inject-fault list)
+#   sudo bash inject-fault.sh random      plant a random one that needs NO sudo to fix (name hidden)
+#   sudo bash inject-fault.sh <name>      plant a named one (see: bash inject-fault.sh list)
+#   bash inject-fault.sh list             the exercises, by course day              (no sudo)
 #
-#   inject-fault --ticket              show the user's complaint again       (no sudo)
-#   inject-fault --hint                a nudge in the right direction        (no sudo)
-#   inject-fault --check               is it fixed? exit 0 yes, 1 no, 2 none (no sudo)
-#   sudo inject-fault --reveal         the cause and the fix (the answer key)
-#   sudo inject-fault --revert         undo the problem and clean up
+#   bash inject-fault.sh --ticket         show the complaint again                  (no sudo)
+#   bash inject-fault.sh --hint           a nudge in the right direction            (no sudo)
+#   bash inject-fault.sh --check          is it fixed? exit 0 yes, 1 no, 2 none     (no sudo)
+#   sudo bash inject-fault.sh --reveal    the cause and the fix (the answer key)
+#   sudo bash inject-fault.sh --revert    undo the problem and clean up
 #
-# Run it on a lab VM, from the learner's own account (sudo remembers who that is).
-# One problem at a time. The learner's work area is ~/fault-lab/<name>/.
+# Works on Rocky/RHEL and Ubuntu/Debian VMs. Run it from your own account (sudo remembers who that is),
+# on a throw-away VM only. It may install a missing helper package (acl, cron, chrony): internet needed.
+# One problem at a time. Your work area is ~/fault-lab/<name>/.
 set -u
 
 STATE="${HPC_LAB_STATE:-/var/lib/hpc-lab/fault}"
+SELF="$(readlink -f "$0")"; CMD="bash $SELF"   # how to call this script again, from any folder
+# Remember where the caller stands, then leave: if their folder was deleted (a reverted work
+# area) every child process would print "getcwd: cannot access parent directories".
+ORIG_PWD="${PWD:-}"; cd / 2>/dev/null
 IS_ROOT=0; [ "$(id -u)" -eq 0 ] && IS_ROOT=1
 # HPC_LAB_TEST is only for testing the script itself without root.
 [ "$IS_ROOT" -eq 1 ] || [ -n "${HPC_LAB_TEST:-}" ] && CAN_PLANT=1 || CAN_PLANT=0
@@ -66,6 +71,8 @@ fn()     { echo "${1//-/_}"; }
 active() { cat "$STATE/active" 2>/dev/null; }
 
 die()  { echo "inject-fault: $*" >&2; exit 1; }
+# Make sure a command exists; install its package (as root) if it does not.
+ensure_cmd() { command -v "$1" >/dev/null 2>&1 && return 0; echo "installing $2 ..." >&2; pkg_install "$2"; command -v "$1" >/dev/null 2>&1 || { echo "inject-fault: $1 is missing and could not be installed ($2). Check the internet connection and DNS (try: sudo apt-get update  or  sudo dnf makecache), then plant the exercise again." >&2; return 1; }; }
 none() { echo "No problem is planted on this node."; }
 
 # ---- who is the learner, and where is their work area -----------------------
@@ -226,24 +233,28 @@ hint_group_access()     { echo "Project access is group membership. Look at the 
 solution_group_access() { echo "sudo usermod -aG climate sara   (-a appends; without it her other groups would be replaced). She must log in again to get the new group."; }
 inject_group_access() {
   getent group climate >/dev/null || groupadd climate
-  id sara >/dev/null 2>&1 || useradd -m -G hpc-users sara
+  getent group labteam >/dev/null || { groupadd labteam; touch "$STATE/labteam_created"; }
+  id sara >/dev/null 2>&1 || useradd -m -G labteam sara
   mkdir -p /projects/climate
   chown root:climate /projects/climate; chmod 2770 /projects/climate
   echo "temperature series" > /projects/climate/readme.txt; chown root:climate /projects/climate/readme.txt
 }
-check_group_access() { id -nG sara 2>/dev/null | grep -qw climate && id -nG sara | grep -qw hpc-users; }
-revert_group_access() { userdel -r sara 2>/dev/null; groupdel climate 2>/dev/null; rm -rf /projects/climate; }
+check_group_access() { id -nG sara 2>/dev/null | grep -qw climate && id -nG sara | grep -qw labteam; }
+revert_group_access() { userdel -r sara 2>/dev/null; groupdel climate 2>/dev/null; [ -e "$STATE/labteam_created" ] && groupdel labteam 2>/dev/null; rm -rf /projects/climate; rmdir /projects 2>/dev/null; true; }
 
 # ---- Day 2, chapter 4: locked account (needs sudo) --------------------------
 ticket_locked_user()   { echo "bob cannot log in on this node, although he is sure his password is correct. NOTE: this exercise needs sudo."; }
 hint_locked_user()     { echo "passwd -S bob and chage -l bob show the state of the account."; }
 solution_locked_user() { echo "bob's account is locked and expired. 'sudo passwd -S bob' and 'sudo chage -l bob', then 'sudo usermod -U bob' and clear the expiry: 'sudo usermod -e \"\" bob'."; }
-inject_locked_user() { usermod -L -e 1 bob; }
+inject_locked_user() {
+  if ! id bob >/dev/null 2>&1; then useradd -m bob && echo 'bob:Lab-Passw0rd' | chpasswd && touch "$STATE/bob_created"; fi
+  usermod -L -e 1 bob
+}
 check_locked_user() {
   case "$(priv passwd -S bob 2>/dev/null | awk '{print $2}')" in PS|P) ;; *) return 1;; esac   # PS on Rocky, P on Ubuntu
    priv chage -l bob 2>/dev/null | grep 'Account expires' | grep -qi never
 }
-revert_locked_user() { usermod -U -e "" bob; }
+revert_locked_user() { if [ -e "$STATE/bob_created" ]; then userdel -r bob 2>/dev/null; else usermod -U -e "" bob; fi; }
 
 # ---- Day 3, chapter 5: modes ------------------------------------------------
 ticket_exec_denied()   { echo "My job script does not start: in $D, './run-job.sh' says 'Permission denied'. When I got past that, it complained that it could not read data.csv."; }
@@ -282,7 +293,7 @@ ticket_acl_leak()   { echo "An access review found that an external collaborator
 hint_acl_leak()     { echo "A '+' at the end of the mode in ls -l means the file has an ACL. getfacl shows it; setfacl -x removes one entry, -b removes all."; }
 solution_acl_leak() { echo "getfacl results.h5 shows 'user:<collaborator>:r--'. Remove it with 'setfacl -x u:<collaborator> results.h5' (or 'setfacl -b results.h5')."; }
 inject_acl_leak() {
-  command -v setfacl >/dev/null || { echo "setfacl is not installed (package acl)" >&2; return 1; }
+  ensure_cmd setfacl acl || return 1
   local c u; c=""
   for u in alice bob carol; do [ "$u" != "$LAB_USER" ] && id "$u" >/dev/null 2>&1 && { c="$u"; break; }; done
   [ -n "$c" ] || c=nobody   # no other lab account on this node
@@ -312,7 +323,7 @@ check_ssh_modes() {
 ticket_missing_tool()   { echo "carol says the 'tree' command has disappeared from this node ('command not found'). Put it back. NOTE: this exercise needs sudo (and internet access for the package repository)."; }
 hint_missing_tool()     { echo "Ask the package database whether it is installed ($PKG_TOOL has search and install commands)."; }
 solution_missing_tool() { echo "The package was removed. $PKG_HOW."; }
-inject_missing_tool() { pkg_remove tree; ! command -v tree >/dev/null; }
+inject_missing_tool() { command -v tree >/dev/null || pkg_install tree; pkg_remove tree; ! command -v tree >/dev/null; }
 check_missing_tool()  { command -v tree >/dev/null && pkg_installed tree; }
 revert_missing_tool() { command -v tree >/dev/null || pkg_install tree; }
 
@@ -335,7 +346,8 @@ ticket_runaway_cron()   { echo "The file $D/tick.log keeps growing: a new line a
 hint_runaway_cron()     { echo "Scheduled jobs for your user are listed by crontab -l and edited with crontab -e."; }
 solution_runaway_cron() { echo "'crontab -l' shows the line that appends to tick.log every minute. Remove just that line with 'crontab -e' (not 'crontab -r' if other jobs exist)."; }
 inject_runaway_cron() {
-  systemctl is-active --quiet "$SVC_CRON" || systemctl start "$SVC_CRON"
+  ensure_cmd crontab "$([ "$OS_FAMILY" = debian ] && echo cron || echo cronie)" || return 1
+  systemctl is-active --quiet "$SVC_CRON" || systemctl enable --now "$SVC_CRON" >/dev/null 2>&1
   mkdir -p "$D"
   { crontab -u "$LAB_USER" -l 2>/dev/null
     echo "* * * * * echo \"tick \$(date)\" >> $D/tick.log $CRON_TAG"; } | crontab -u "$LAB_USER" -
@@ -381,7 +393,10 @@ ticket_service_failed()   { echo "This node's clock is drifting and time synchro
 hint_service_failed()     { echo "systemctl status $SVC_TIME and journalctl -u $SVC_TIME say why it stops. The answer is a line in its configuration file."; }
 solution_service_failed() { echo "$SVC_TIME fails on a configuration error. 'systemctl status $SVC_TIME' / 'journalctl -u $SVC_TIME' name the bad line in $TIME_CONF ('driftfle' should be 'driftfile'); fix it and 'sudo systemctl restart $SVC_TIME'."; }
 inject_service_failed() {
+  ensure_cmd chronyc chrony || return 1
+  [ -f "$TIME_CONF" ] || { echo "inject-fault: $TIME_CONF not found" >&2; return 1; }
   cp -a "$TIME_CONF" "$STATE/chrony.conf.orig" || return 1
+  systemctl enable --now "$SVC_TIME" >/dev/null 2>&1
   sed -i 's/^driftfile/driftfle/' "$TIME_CONF"
   grep -q '^driftfle' "$TIME_CONF" || return 1
   systemctl restart "$SVC_TIME" >/dev/null 2>&1
@@ -395,14 +410,14 @@ revert_service_failed() { cp -a "$STATE/chrony.conf.orig" "$TIME_CONF" && system
 # ============================================================================
 
 show_list() {
-  printf 'Exercises (Linux course). Plant one with: sudo inject-fault <name>\n\n'
+  printf 'Exercises (Linux course). Plant one with: sudo %s <name>\n\n' "$CMD"
   printf '  %-15s %-4s %-9s %s\n' NAME DAY CHAPTER "FIX NEEDS SUDO?"
   local line n d c s
   while IFS='|' read -r n d c s; do
     [ -n "$n" ] || continue
     printf '  %-15s %-4s %-9s %s\n' "$n" "$d" "$c" "$([ "$s" = yes ] && echo 'YES - [needs sudo]' || echo 'no')"
   done <<< "$SCENARIOS"
-  printf '\n"sudo inject-fault random" picks one of the exercises that need no sudo to fix.\n'
+  printf '\n"sudo %s random" picks one of the exercises that need no sudo to fix.\n' "$CMD"
 }
 
 need_active() { s="$(active)"; [ -n "$s" ] || { none; exit 2; }; with_scenario "$s"; }
@@ -422,39 +437,41 @@ case "${1:-}" in
     need_active
     if "check_$(fn "$s")"; then echo "FIXED: the problem is resolved."; exit 0; fi
     echo "NOT FIXED YET: the problem is still there."
-    [ "$(field "$s" 4)" = yes ] && [ "$IS_ROOT" -eq 0 ] && echo "(this check may need sudo: if it keeps failing, run: sudo inject-fault --check)"
+    [ "$(field "$s" 4)" = yes ] && [ "$IS_ROOT" -eq 0 ] && echo "(this check may need sudo: if it keeps failing, run: sudo $CMD --check)"
     exit 1 ;;
 
   --reveal)
-    [ "$IS_ROOT" -eq 1 ] || die "the answer key needs sudo: sudo inject-fault --reveal (try --hint first)"
+    [ "$IS_ROOT" -eq 1 ] || die "the answer key needs sudo: sudo $CMD --reveal (try --hint first)"
     need_active
     echo "Planted problem: $s (course day $(field "$s" 2), chapter $(field "$s" 3))"
     echo "Needs sudo to fix: $(field "$s" 4)"
     echo "How to fix it:   $("solution_$(fn "$s")")" ;;
 
   --revert)
-    [ "$CAN_PLANT" -eq 1 ] || die "reverting needs sudo: sudo inject-fault --revert"
+    [ "$CAN_PLANT" -eq 1 ] || die "reverting needs sudo: sudo $CMD --revert"
     s="$(active)"; [ -n "$s" ] || { none; exit 0; }
     with_scenario "$s"
     if declare -F "revert_$(fn "$s")" >/dev/null; then "revert_$(fn "$s")" >/dev/null 2>&1; fi
     rm -rf "$D"; rmdir "$WORK" 2>/dev/null
     rm -rf "$STATE"
-    echo "The node is back to normal." ;;
+    echo "The node is back to normal."
+    case "$ORIG_PWD/" in
+      "$WORK"/*|"$D"/*) echo "Your terminal was inside the removed work area. Run:  cd ~" ;;
+    esac ;;
 
-  ""|-h|--help) sed -n '2,23p' "$0" ;;
+  ""|-h|--help) sed -n '2,/^set -u/p' "$SELF" | sed '$d' ;;
 
   *)
     name="${1:-}"
-    [ "$CAN_PLANT" -eq 1 ] || die "planting a problem needs sudo: sudo inject-fault <name>   (list: inject-fault list)"
+    [ "$CAN_PLANT" -eq 1 ] || die "planting a problem needs sudo: sudo $CMD <name>   (list: $CMD list)"
     [ -n "$LAB_USER" ] && [ "$LAB_USER" != root ] && [ -n "$UHOME" ] \
       || die "run it from the learner's own account with sudo (not from a root shell), so I know whose files to use"
-    [ -n "${HPC_LAB_TEST:-}" ] || [ -r /etc/hpc-lab-release ] || die "this is not a lab node"
-    [ -z "$(active)" ] || die "a problem is already planted. Fix it, or run: sudo inject-fault --revert"
+    [ -z "$(active)" ] || die "a problem is already planted. Fix it, or run: sudo $CMD --revert"
     if [ "$name" = random ]; then
       pool=(); for n in $(names); do [ "$(field "$n" 4)" = no ] && pool+=("$n"); done
       name="${pool[RANDOM % ${#pool[@]}]}"
     fi
-    exists "$name" || die "unknown exercise '$name'. See: inject-fault list"
+    exists "$name" || die "unknown exercise '$name'. See: $CMD list"
     s="$name"; with_scenario "$s"
     mkdir -p "$STATE"; chmod 755 "$STATE"
     echo "$s" > "$STATE/active"; echo "$LAB_USER" > "$STATE/user"
@@ -476,6 +493,8 @@ case "${1:-}" in
     else
       echo "You do NOT need sudo to fix this one. Work as your normal user."
     fi
-    echo "Work area: $D"
-    echo "Check your progress with: fault-status     (a nudge: fault-status --hint)" ;;
+    echo "Work area: $D   (go there:  cd $D)"
+    echo "Check your progress (no sudo):  $CMD --check"
+    echo "A nudge:                       $CMD --hint"
+    echo "The ticket again:              $CMD --ticket" ;;
 esac
