@@ -28,15 +28,20 @@ Each program prints one line per worker (node, rank, thread, CPU). `show_map.sh`
 - Slurm works: `sinfo` shows `compute1` as `idle`, and `slurm-verify` is healthy.
 - Both nodes are prepared for Chapters 11 and 12 (`parallel-verify` says `PARALLEL READY`).
 - Snapshot: `vagrant snapshot save before-slurm-parallel`.
-- On `login`, become alice and copy the lab into her home, which is on `/shared`, so `compute1` sees it:
+- On `login`, become alice and copy the lab into her home and to `compute1`. The nodes share no files, and Slurm runs the job on `compute1`, so the lab (and the job's output files) live there:
 
   ```bash
   sudo -iu alice
   cp -r /vagrant/modules/06-parallel/lab ~/lab13 && cd ~/lab13
   ./build.sh
+  [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519 -C alice@lab
+  ssh-copy-id -o StrictHostKeyChecking=accept-new alice@compute1   # password once: hpclab
+  ssh compute1 hostname
+  ssh compute1 'mkdir -p ~/lab13' && scp -q ~/lab13/* compute1:lab13/
+  pull() { scp -q 'compute1:lab13/lab_*.out' ~/lab13/; }    # fetch job output from compute1
   ```
 
-  You should see `Built: hello_omp  hello_mpi  hello_hybrid`.
+  You should see `Built: hello_omp  hello_mpi  hello_hybrid`. (If Chapter 12 already installed alice's key, `ssh-copy-id` just says the key is already there.) After each job, run `pull` to bring its output file back to `login`.
 
 ## Part 1 - OpenMP job
 
@@ -46,6 +51,7 @@ First predict: read `job_omp.sh`. How many tasks? How many threads?
 cat job_omp.sh
 sbatch job_omp.sh
 squeue                    # wait until the job leaves the list
+pull
 ./show_map.sh lab_omp_*.out
 ```
 
@@ -67,6 +73,8 @@ Predict: how many ranks? Is anything asked of Slurm about ranks?
 
 ```bash
 sbatch job_mpi.sh
+squeue                    # wait again
+pull
 ./show_map.sh lab_mpi_*.out
 ```
 
@@ -91,6 +99,8 @@ Predict: how many ranks, how many threads per rank, how many workers in total?
 
 ```bash
 sbatch job_hybrid.sh
+squeue                    # wait again
+pull
 ./show_map.sh lab_hybrid_*.out
 ```
 
@@ -142,7 +152,7 @@ Edit a script, resubmit and compare the picture with your guess.
 ## Clean up
 
 ```bash
-cd ~ && rm -rf ~/lab13
+cd ~ && rm -rf ~/lab13 && ssh compute1 'rm -rf ~/lab13'
 exit
 ```
 
@@ -176,7 +186,7 @@ Hybrid: 8 ranks with up to 4 threads each, 2 x 4 x 4 = 32 cores. The threads per
 ## If you are stuck
 
 - Job stays `PD`: run `why-pending <jobid>`. The jobs here ask for 1 CPU, so a pending job usually means Slurm itself is not healthy (`slurm-verify`).
-- `show_map.sh` says "No MAP lines": the job has not finished or it failed; read the `.out` file for the first error.
+- `show_map.sh` says "No MAP lines": the job has not finished or it failed; run `pull` after the job finishes, and read the `.out` file for the first error.
 - `mpirun` cannot start under Slurm (an error mentioning `srun` or `plm`): add `export OMPI_MCA_plm=rsh` before the `mpirun` line in the script and resubmit.
 - `sbatch: error: Unable to open file`: you are not in `~/lab13`.
 - To start over: `vagrant snapshot restore before-slurm-parallel`.

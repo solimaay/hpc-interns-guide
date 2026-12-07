@@ -135,6 +135,7 @@ LAB_SVC_TIME=$SVC_TIME
 LAB_SVC_CRON=$SVC_CRON
 LAB_SVC_SSH=$SVC_SSH
 LAB_TIME_CONF=$TIME_CONF
+LAB_STAGE=/srv/hpc-lab
 EOT
 
 log "base setup complete. Check with: lab-verify"

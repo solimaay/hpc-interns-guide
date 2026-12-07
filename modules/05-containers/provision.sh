@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # provision.sh (module 05-containers) - get a lab node ready for the containers chapter.
 #
-# Run it on every node, login node first (it stages the practice image on shared storage):
+# Run it on every node, login node first (it stages the practice image, and the compute node copies it):
 #   vagrant provision login    --provision-with containers
 #   vagrant provision compute1 --provision-with containers
 #
@@ -9,9 +9,9 @@
 #   - install Podman (Rocky AppStream)
 #   - give the 'vagrant' user a subordinate UID/GID range, which rootless Podman needs
 #   - enable lingering for 'vagrant', so /run/user/<uid> exists for batch jobs
-#   - allow containers to read NFS (SELinux boolean virt_use_nfs)
-#   - login node: pull the practice image once and save it to /shared/containers-lab/rockylinux-9.tar,
-#     the offline fallback for learners who cannot reach a registry
+#   - login node: pull the practice image once and save it to /srv/hpc-lab/containers-lab/rockylinux-9.tar,
+#     the offline fallback for learners who cannot reach a registry; compute nodes copy that
+#     file from the login node over SSH (nodes share no storage; user alice, password hpclab)
 #   - install container-verify (for labs built before this module existed)
 #
 # Safe to run more than once.
@@ -22,7 +22,7 @@ IMAGE=docker.io/library/rockylinux:9
 log() { echo "[containers] $*"; }
 
 . /etc/hpc-lab-release
-STAGE="$LAB_SHARED/containers-lab"
+STAGE="${LAB_STAGE:-/srv/hpc-lab}/containers-lab"
 
 log "preparing $LAB_NODE ($LAB_ROLE)"
 
@@ -38,10 +38,7 @@ done
 # ---- keep /run/user/<uid> present without a login: batch jobs (Slurm) have no session, and rootless Podman needs it
 loginctl enable-linger vagrant
 
-# ---- SELinux: let containers use NFS (needed to mount /shared into a container) ----
-setsebool -P virt_use_nfs 1
-
-# ---- login node: stage the practice image for offline use --------------------
+# ---- stage the practice image for offline use (pulled on login, copied to the others) ----
 if [ "$LAB_ROLE" = login ]; then
   mkdir -p "$STAGE"
   if [ -s "$STAGE/rockylinux-9.tar" ]; then
@@ -51,8 +48,18 @@ if [ "$LAB_ROLE" = login ]; then
     podman pull -q "$IMAGE" >/dev/null
     podman save -o "$STAGE/rockylinux-9.tar" "$IMAGE"
   fi
-  chmod 755 "$STAGE"; chmod 644 "$STAGE/rockylinux-9.tar"
+else
+  mkdir -p "$STAGE"
+  if [ -s "$STAGE/rockylinux-9.tar" ]; then
+    log "practice image already copied (skipping)"
+  else
+    command -v sshpass >/dev/null || { dnf -y install epel-release >/dev/null; dnf -y install sshpass >/dev/null; }
+    sshpass -p hpclab scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+      "alice@login:$STAGE/rockylinux-9.tar" "$STAGE/rockylinux-9.tar" \
+      || { echo "Could not copy the practice image from the login node. Run this provisioner on login first."; exit 1; }
+  fi
 fi
+chmod 755 "$(dirname "$STAGE")" "$STAGE"; chmod 644 "$STAGE/rockylinux-9.tar"
 
 # ---- the check tool -----------------------------------------------------------
 install -m 0755 /vagrant/modules/05-containers/bin/container-verify.sh /usr/local/bin/container-verify

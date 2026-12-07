@@ -34,7 +34,7 @@ The OpenMP program output comes from running the lab's own programs on a 16-core
 ## Notes
 
 - Each node has 1 CPU, so OpenMP shows no speed-up and MPI needs `--oversubscribe` for more ranks than nodes. The chapters explain what you would see on real hardware.
-- Chapter 12 runs as `alice` (home on `/shared`) so the compiled program is at the same path on both nodes.
+- Chapter 12 runs as `alice`. The nodes share no storage, so the compiled program is copied to the same path (`~/mpi`) on `compute1` with `scp`, the way you would on a cluster without a shared filesystem.
 
 ## Reset
 

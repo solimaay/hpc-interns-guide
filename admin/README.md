@@ -115,15 +115,15 @@ Chapter 7 uses [module 03-slurm](../modules/03-slurm/README.md). You prepare the
 |---|---|---|
 | Before the chapter | Make sure the login node can reach `download.schedmd.com` (the build downloads the source) | `vagrant ssh login -c "curl -sI https://download.schedmd.com/slurm/ \| head -1"` |
 | Start of the chapter | Prepare every node, `login` first (about 10 minutes on the login node, 1 minute on the compute node) | `vagrant provision <node> --provision-with slurm` |
-| During | Learners follow `/shared/slurm-lab/README.txt` and use `slurm-verify` | |
-| End of the chapter | Delete the staged munge key from shared storage (the built packages stay) | `vagrant ssh login -c "sudo rm /shared/slurm-lab/munge.key"` |
+| During | Learners follow `/srv/hpc-lab/slurm-lab/README.txt` and use `slurm-verify` | |
+| End of the chapter | Delete the staged munge key from the login node (the built packages stay) | `vagrant ssh login -c "sudo rm /srv/hpc-lab/slurm-lab/munge.key"` |
 
 Notes:
 
-- **Slurm is built from source.** The provisioner builds Slurm 26.05.5 once on the login node, checks the tarball's SHA-256, and puts the RPMs in `/shared/slurm-lab/rpms/`. EPEL only has 22.05, which upstream no longer supports. A repeat run skips the build; to rebuild, delete the RPMs in that directory.
+- **Slurm is built from source.** The provisioner builds Slurm 26.05.5 once on the login node, checks the tarball's SHA-256, and puts the RPMs in `/srv/hpc-lab/slurm-lab/rpms/`. The compute node's provisioner copies the RPMs, the template, the checklist and the munge key from the login node over SSH (user `alice`, password `hpclab`, via `sshpass` from EPEL), so provision `login` first. EPEL only has 22.05, which upstream no longer supports. A repeat run skips the build; to rebuild, delete the RPMs in that directory.
 - **Updating the version.** Change `DEFAULT_VERSION` and `DEFAULT_SHA256` in [provision.sh](../modules/03-slurm/provision.sh) (the checksum comes from `https://download.schedmd.com/slurm/SHA256`), read the release notes, and run the whole chapter again.
 - **Build dependencies matter.** Slurm 26 builds fine without `json-c-devel`, but `slurmctld` then refuses to start (`serializer_required: could not find plugin for application/json`). `http-parser-devel` is needed to avoid `http_parser` errors in the logs. If you change the dependency list, start the daemons before you trust the build.
-- **The staged key is world-readable** on the NFS share, a lab-only convenience. Always delete it when the chapter is done.
+- **The staged key is world-readable** on the login node, a lab-only convenience. Always delete it when the chapter is done.
 - **The template** uses `proctrack/linuxproc` and `task/none`, so cgroup features are not exercised, and sets `MailProg=/bin/true` because the lab has no mail system. `RealMemory=CHANGE_ME` is deliberate: learners must read `slurmd -C`.
 - **The packages do not create `/etc/slurm`.** The checklist tells learners to create it.
 - **Memory.** The 1280 MB nodes are enough, including the build. `slurmctld` uses about 18 MB and `slurmd` about 11 MB. Adding `slurmdbd` and MariaDB was not tested.
@@ -142,12 +142,12 @@ Chapter 10 uses [module 05-containers](../modules/05-containers/README.md). It d
 
 Notes:
 
-- **Rootless, as `vagrant`.** The lab accounts have NFS homes, and rootless Podman cannot keep its image store on NFS, so the chapter does not use them. The provisioner gives `vagrant` a subordinate ID range.
-- **Offline fallback.** The login node saves the practice image to `/shared/containers-lab/rockylinux-9.tar`. Learners without registry access use `podman load -i`.
+- **Rootless, as `vagrant`.** The lab accounts have no subordinate ID range, so the chapter does not use them. The provisioner gives `vagrant` a subordinate ID range.
+- **Offline fallback.** The login node saves the practice image to `/srv/hpc-lab/containers-lab/rockylinux-9.tar` and the compute node's provisioner copies it over SSH. Learners without registry access use `podman load -i`.
 - **Lingering.** The provisioner runs `loginctl enable-linger vagrant` so `/run/user/<uid>` exists on compute nodes; without it rootless Podman fails inside Slurm jobs (`lstat /run/user/1000`), and the job can still show `COMPLETED`.
-- **SELinux.** The provisioner sets `virt_use_nfs` so `/shared` can be mounted into a container. The chapter deliberately lets learners hit the `:Z` denial on a local folder.
+- **SELinux.** The chapter deliberately lets learners hit the `:Z` denial on a local folder.
 - **Docker is not installed** on purpose; the Docker comparisons are text.
-- **Size and memory.** The practice image is about 180 MB, and the staged tar on `/shared` is about the same. Both fit the 1280 MB nodes; avoid much larger images.
+- **Size and memory.** The practice image is about 180 MB, and the staged tar on each node is about the same. Both fit the 1280 MB nodes; avoid much larger images.
 
 ## 6c. The OpenMP and Open MPI chapters
 
@@ -165,7 +165,7 @@ Notes:
 - **Open MPI install path.** Rocky puts it in `/usr/lib64/openmpi`. Chapter 12 passes `--prefix` because SSH starts a non-login shell on the other node.
 - **Network interface.** Each VM has a NAT interface with the same address and the lab network `192.168.56.0/24`. Without `OMPI_MCA_btl_tcp_if_include` and `OMPI_MCA_oob_tcp_if_include`, `mpirun` can hang. The firewall already trusts the lab subnet.
 - **Chapter 13 sizing.** The jobs ask Slurm for 1 CPU and start more workers (threads, or `mpirun --oversubscribe`), because the one compute node has one CPU. `sacct` therefore shows `AllocCPUS` 1 against 4 workers, which the chapter uses as a teaching point.
-- **Alice.** Chapter 12 uses `alice` because her home is on `/shared`, so the program path is the same on both nodes. The chapter creates her SSH key if Chapter 3 was skipped.
+- **Alice.** Chapter 12 uses `alice` because she exists on both nodes with the same home path, so the program path can be the same (the learner copies the program to `compute1` with `scp`). The chapter creates her SSH key and installs it on both nodes with `ssh-copy-id` (password `hpclab`).
 
 ## 7. Support tools for your own use
 
