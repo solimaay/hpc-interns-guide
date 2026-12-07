@@ -85,6 +85,8 @@ The list shows the course day and chapter of each exercise, so you can practise 
 
 - Start each exercise from your home folder (`cd ~`), then `cd` into the work area the ticket shows.
 - Run the script with `bash $F ...`, not `./inject-fault.sh` (the file is not executable, on purpose).
+- Use a practice VM only. On a real computer the script warns you and waits for you to type `yes`: do not.
+- Do not fix a no-sudo exercise with `sudo`. The check tells you if you did.
 - Work as your normal user. Use `sudo` only when the ticket says so.
 - Do not edit `inject-fault.sh` or the folder `/var/lib/hpc-lab`. They are the exercise machinery, not part of the problem.
 - Do not delete data that the ticket says to keep.

@@ -20,6 +20,7 @@
 # on a throw-away VM only. It may install a missing helper package (acl, cron, chrony): internet needed.
 # One problem at a time. Your work area is ~/fault-lab/<name>/.
 set -u
+[ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"   # started with 'sh script'? run it with bash
 
 STATE="${HPC_LAB_STATE:-/var/lib/hpc-lab/fault}"
 SELF="$(readlink -f "$0")"; CMD="bash $SELF"   # how to call this script again, from any folder
@@ -73,6 +74,22 @@ active() { cat "$STATE/active" 2>/dev/null; }
 die()  { echo "inject-fault: $*" >&2; exit 1; }
 # Make sure a command exists; install its package (as root) if it does not.
 ensure_cmd() { command -v "$1" >/dev/null 2>&1 && return 0; echo "installing $2 ..." >&2; pkg_install "$2"; command -v "$1" >/dev/null 2>&1 || { echo "inject-fault: $1 is missing and could not be installed ($2). Check the internet connection and DNS (try: sudo apt-get update  or  sudo dnf makecache), then plant the exercise again." >&2; return 1; }; }
+# Never delete anything unless the work area is exactly <home>/fault-lab/<name>.
+safe_area() {
+  case "$D" in *..*|*//*) return 1 ;; /?*/fault-lab/?*) [ -n "$UHOME" ] && [ "$UHOME" != / ] ;; *) return 1 ;; esac
+}
+# On a real (non-virtual) machine, ask before changing it: this tool is for throw-away VMs.
+confirm_vm() {
+  [ -n "${HPC_LAB_YES:-}" ] && return 0
+  command -v systemd-detect-virt >/dev/null 2>&1 || return 0
+  systemd-detect-virt -q 2>/dev/null && return 0
+  echo "WARNING: this does not look like a virtual machine or container." >&2
+  echo "This tool changes the machine on purpose (files, cron jobs, processes, and for some" >&2
+  echo "exercises users, packages and services). Use a throw-away practice VM, never a real computer." >&2
+  printf 'Type "yes" to go on anyway: ' >&2
+  local a=""; read -r a || true
+  [ "$a" = yes ] || die "cancelled. Nothing was changed."
+}
 none() { echo "No problem is planted on this node."; }
 
 # ---- who is the learner, and where is their work area -----------------------
@@ -437,6 +454,7 @@ case "${1:-}" in
     need_active
     if "check_$(fn "$s")"; then echo "FIXED: the problem is resolved."; exit 0; fi
     echo "NOT FIXED YET: the problem is still there."
+    [ "$(field "$s" 4)" = no ] && [ "$IS_ROOT" -eq 1 ] && echo "(you ran this as root: the exercise is meant to be fixed as your normal user, without sudo)"
     [ "$(field "$s" 4)" = yes ] && [ "$IS_ROOT" -eq 0 ] && echo "(this check may need sudo: if it keeps failing, run: sudo $CMD --check)"
     exit 1 ;;
 
@@ -451,6 +469,7 @@ case "${1:-}" in
     [ "$CAN_PLANT" -eq 1 ] || die "reverting needs sudo: sudo $CMD --revert"
     s="$(active)"; [ -n "$s" ] || { none; exit 0; }
     with_scenario "$s"
+    safe_area || die "refusing to clean up: the work area '$D' looks wrong. Check $STATE/user, then remove $STATE by hand if needed"
     if declare -F "revert_$(fn "$s")" >/dev/null; then "revert_$(fn "$s")" >/dev/null 2>&1; fi
     rm -rf "$D"; rmdir "$WORK" 2>/dev/null
     rm -rf "$STATE"
@@ -463,6 +482,9 @@ case "${1:-}" in
 
   *)
     name="${1:-}"
+    case "$name" in -*) die "unknown option '$name'. Help: $CMD --help" ;; esac
+    [ "$#" -le 1 ] || die "give one exercise name only (or 'random'). List: $CMD list"
+    [ "$name" = random ] || exists "$name" || die "unknown exercise '$name'. See: $CMD list"
     [ "$CAN_PLANT" -eq 1 ] || die "planting a problem needs sudo: sudo $CMD <name>   (list: $CMD list)"
     [ -n "$LAB_USER" ] && [ "$LAB_USER" != root ] && [ -n "$UHOME" ] \
       || die "run it from the learner's own account with sudo (not from a root shell), so I know whose files to use"
@@ -471,8 +493,9 @@ case "${1:-}" in
       pool=(); for n in $(names); do [ "$(field "$n" 4)" = no ] && pool+=("$n"); done
       name="${pool[RANDOM % ${#pool[@]}]}"
     fi
-    exists "$name" || die "unknown exercise '$name'. See: $CMD list"
     s="$name"; with_scenario "$s"
+    safe_area || die "unsafe work area '$D'; the account's home folder looks wrong"
+    confirm_vm
     mkdir -p "$STATE"; chmod 755 "$STATE"
     echo "$s" > "$STATE/active"; echo "$LAB_USER" > "$STATE/user"
     mkdir -p "$WORK"; chown "$LAB_USER": "$WORK" 2>/dev/null
