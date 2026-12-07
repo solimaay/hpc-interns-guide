@@ -1,6 +1,9 @@
 # -*- mode: ruby -*-
 # HPC Intern Lab: 1 login node + 1 compute node, Rocky Linux 9, about 1 GB RAM and 1 CPU each.
 #
+#   LAB_OS=ubuntu vagrant up    builds Ubuntu 22.04 nodes instead (the Linux chapters and fault tools
+#                               work on both; the Slurm, containers and MPI modules are Rocky only)
+#
 #   vagrant up        builds the nodes (login first); the first run downloads the box
 #
 # The nodes are listed in nodes.txt. The setup itself is in core/provision-base.sh.
@@ -11,11 +14,11 @@
 
 NODES = File.readlines(File.join(__dir__, 'nodes.txt')).reject { |l| l =~ /^\s*(#|$)/ }.map(&:split)
 
-# Compute nodes mount NFS from the login node, so the login node must finish first.
+# Nodes are built one after another (login first); each one is an independent VM.
 ENV['VAGRANT_NO_PARALLEL'] = 'yes'
 
 Vagrant.configure('2') do |config|
-  config.vm.box = 'generic/rocky9'
+  config.vm.box = ENV['LAB_BOX'] || { 'rocky' => 'generic/rocky9', 'ubuntu' => 'generic/ubuntu2204' }.fetch(ENV.fetch('LAB_OS', 'rocky'))
   config.vm.boot_timeout = 600
 
   NODES.each do |name, ip|

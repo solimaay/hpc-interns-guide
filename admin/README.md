@@ -11,23 +11,32 @@ The cause and fix of every planted problem are in [SOLUTIONS.md](SOLUTIONS.md). 
 | Item | Detail |
 |---|---|
 | Installed as | `/usr/local/bin/inject-fault` and `/usr/local/bin/fault-status` on every node (from [modules/02-troubleshooting/bin/](../modules/02-troubleshooting/bin/)) |
-| Needs | root (`sudo`), and a node provisioned by `core/provision-base.sh` |
-| State directory | `/var/lib/hpc-lab/fault/` (root only): `active` (scenario name), `ticket`, `solution`, `data/` (backups) |
+| Needs | `sudo` to plant, reveal and revert, run from the learner's own account (sudo records who that is); a node provisioned by `core/provision-base.sh` |
+| Who fixes it | The learner, **without sudo**, as a normal user: 15 of the 19 exercises live in the learner's own files, processes and cron jobs under `~/fault-lab/<name>/`. `list` and the ticket mark the exercises that really need sudo for the fix |
+| State directory | `/var/lib/hpc-lab/fault/`: `active`, `user`, `ticket`, `hint` (readable by everyone, so no sudo is needed to check) and `solution` (root only) |
 | Limit | One active problem per node |
 | Checks | Based on the end state of the system, not on the commands used |
 
-Commands (all with `sudo`):
+The exercises cover the five Linux course days (files, text and users, permissions and software, processes and logs, the Day 5 lab). `inject-fault list` shows each one with its day and chapter.
 
-| Command | Purpose |
-|---|---|
-| `inject-fault <scenario>` | Plant a named problem (`disk-full`, `service-failed`, `locked-user`) |
-| `inject-fault random` | Plant a random problem (name hidden) |
-| `inject-fault --ticket` | Show the ticket again (the state directory is root-only) |
-| `inject-fault --check` | Fixed? Exit 0 yes, 1 no, 2 none active |
-| `inject-fault --reveal` | Show the cause and the fix |
-| `inject-fault --revert` | Undo the problem and clear the state |
+| Command | Needs sudo | Purpose |
+|---|---|---|
+| `inject-fault list` | no | The exercises, by day, with the "fix needs sudo" column |
+| `inject-fault <name>` | **yes** | Plant a named problem |
+| `inject-fault random` | **yes** | Plant a random problem among those that need no sudo to fix (name hidden) |
+| `inject-fault --ticket` / `fault-status --ticket` | no | Show the ticket again |
+| `inject-fault --hint` / `fault-status --hint` | no | A nudge that does not give the answer away |
+| `inject-fault --check` / `fault-status` | no | Fixed? Exit 0 yes, 1 no, 2 none active |
+| `inject-fault --reveal` | **yes** | Show the cause and the fix |
+| `inject-fault --revert` | **yes** | Undo the problem and clear the state |
 
-There is no confirmation prompt, so `vagrant ssh <node> -c "sudo inject-fault <scenario>"` works.
+There is no confirmation prompt, so `vagrant ssh <node> -c "sudo inject-fault <name>"` works. Planted that way, the exercise lands in the `vagrant` user's `~/fault-lab/`. The learner must be the user who ran `sudo`; a root shell (`sudo -i`) is refused because the script would not know whose files to use.
+
+The four exercises that need sudo for the fix (`group-access`, `locked-user`, `missing-tool`, `service-failed`) are never picked by `random`; name them explicitly. Their tickets say "this exercise needs sudo".
+
+Both Rocky Linux 9 and Ubuntu 22.04 are supported (`LAB_OS=ubuntu vagrant up`); the script detects `apt-get` and switches package commands and service names. Every exercise was run on both, in a VM, as the `vagrant` user.
+
+The `disk-full` exercise needs sudo only to plant (it mounts a small disk); the learner fixes it as the owner of the files.
 
 ### Running an exercise session
 
@@ -43,20 +52,20 @@ State is stored on disk and survives a reboot, but some effects do not:
 
 | Survives a reboot | Disappears at reboot |
 |---|---|
-| `service-failed`, `locked-user` | `disk-full` (loop mount) |
+| everything except `disk-full` and `cpu-hog` | `disk-full` (loop mount), `cpu-hog` (the worker process) |
 
-After a reboot, a learner should run `sudo inject-fault --revert` to clear the state. Otherwise `fault-status` keeps reporting `NOT FIXED YET` for the problems that disappeared (for example a missing `/data/app` mount).
+After a reboot, run `sudo inject-fault --revert` to clear the state. Otherwise `fault-status` keeps reporting `NOT FIXED YET` for problems that disappeared (for example a missing `/data/app` mount).
 
 ## 2. Assigning problems
 
 | Approach | How | Use it when |
 |---|---|---|
-| Self-service | Learners run `sudo inject-fault random` | Practice; each learner gets something different |
+| Self-service | Learners run `sudo inject-fault random`, or pick from `inject-fault list` | Practice; each learner gets something different |
 | Named | `sudo inject-fault <scenario>` | You are demonstrating one scenario, or testing |
 
 ## 3. Checking the scenarios yourself
 
-Run this once on your lab for each of the three scenarios (`disk-full`, `service-failed`, `locked-user`) before using them with learners:
+Run this once on your lab for every scenario you plan to use, before using it with learners. Do the fix as the learner's account, **without sudo**, wherever the list says no sudo is needed:
 
 | Step | Expected |
 |---|---|
@@ -66,7 +75,7 @@ Run this once on your lab for each of the three scenarios (`disk-full`, `service
 | Apply the fix from the answer key | `fault-status` says `FIXED` |
 | `sudo inject-fault --revert` | `The node is back to normal`, and `lab-verify` passes |
 
-For `service-failed`, confirm the typo really stops `chronyd` on your image. For `disk-full`, confirm the loop mount works.
+For `service-failed`, confirm the typo really stops `chronyd` on your image. For `disk-full`, confirm the loop mount works. For `missing-tool` and `cpu-hog`, confirm `dnf` can reach its repositories and that the VM stays usable while the worker runs. `acl-leak` needs the `acl` package, which `provision-base.sh` installs.
 
 ## 4. Recovery
 
@@ -85,17 +94,18 @@ Tips:
 
 ## 5. Adding a scenario
 
-In [inject-fault.sh](../modules/02-troubleshooting/bin/inject-fault.sh), add the scenario name to `SCENARIOS` and define five functions, using underscores in place of hyphens in the names:
+In [inject-fault.sh](../modules/02-troubleshooting/bin/inject-fault.sh), add a line `name|day|chapters|yes-or-no` to `SCENARIOS` (the last field says whether the fix needs sudo) and define these functions, using underscores in place of hyphens in the names. Put the learner's files under `$D` (`~/fault-lab/<name>`) so they can fix the problem without sudo:
 
 | Function | Purpose |
 |---|---|
 | `ticket_<name>` | Prints the user's complaint (symptom only) |
+| `hint_<name>` | One nudge that does not give the answer away |
 | `solution_<name>` | Prints the cause and the fix (shown by `--reveal`) |
-| `inject_<name>` | Plants the problem. Back up anything it changes under `$DATA` |
-| `check_<name>` | Returns 0 when the end state is fixed |
-| `revert_<name>` | Restores the original state |
+| `inject_<name>` | Plants the problem as root, then it is chowned to the learner. Back up anything outside `$D` that it changes under `$STATE` |
+| `check_<name>` | Returns 0 when the end state is fixed. It must work without sudo for the no-sudo exercises |
+| `revert_<name>` | Restores anything outside `$D` (optional; `$D` is always removed) |
 
-Also add the name to the `random|disk-full|...` line in the command list at the bottom of the script. Then add an entry to [SOLUTIONS.md](SOLUTIONS.md) and check the scenario as in section 3. Roll the updated script out with `vagrant provision <node> --provision-with base` (the scripts are read from the shared folder).
+Then add an entry to [SOLUTIONS.md](SOLUTIONS.md) and check the scenario as in section 3. Roll the updated script out with `vagrant provision <node> --provision-with base` (the scripts are read from the shared folder).
 
 ## 6. The Slurm chapter
 

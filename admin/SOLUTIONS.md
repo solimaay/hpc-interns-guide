@@ -12,9 +12,27 @@ For how the fault system works, how to hand out problems and how to recover, see
 
 | Scenario | Runs on | Symptom the user reports | Skill practiced | After chapter |
 |---|---|---|---|---|
-| `disk-full` | any | Application cannot save: "No space left on device" | `df`, `du`, finding large files | 1, 6 |
-| `service-failed` | any | Clock drifting, time service will not stay up | `journalctl`, config files | 2, 6 |
-| `locked-user` | any | bob cannot log in | `passwd -S`, `chage -l`, `usermod` | 3, 6 |
+| `lost-errors` | no | Errors scrolled past, `results.txt` has only results | `>`, `2>&1`, `2>` | 1 |
+| `hidden-bloat` | no | Project folder over its size limit, `ls` shows little | `du -sh .[!.]* *`, hidden files | 1 |
+| `disk-full` | no (plant needs sudo) | Application cannot save: "No space left on device" | `df`, `du`, finding large files | 1, 6 |
+| `dangling-link` | no | `cd scratch` fails but `ls` lists it | `ls -l`, symbolic links | 2 |
+| `too-many-files` | no | Thousands of small files, inode quota | `tar -czf`, `df -i` | 2 |
+| `log-hunt` | no | 80 logs: how many crashed, which error is most common | `grep -l`, `sort`, `uniq -c` | 3 |
+| `bulk-sed` | no | Change walltime in 30 job scripts, keep backups | `sed -i.bak`, `grep -L` | 3 |
+| `group-access` | **yes** | Sara gets "Permission denied" on a project folder | `id`, `usermod -aG` | 4 |
+| `locked-user` | **yes** | bob cannot log in | `passwd -S`, `chage -l`, `usermod` | 4, 6 |
+| `exec-denied` | no | Script: "Permission denied", then cannot read data | `ls -l`, `chmod u+x`, `chmod u+r` | 5 |
+| `open-777` | no | Audit: everyone can read and change the project folder | `chmod -R o-rwx`, setgid `2770` | 5 |
+| `acl-leak` | no | External collaborator can read a file | `getfacl`, `setfacl -x` / `-b` | 5 |
+| `ssh-modes` | no | `.ssh` is ignored: bad ownership or modes | `chmod 700`/`600` | 3, 5 |
+| `missing-tool` | **yes** | `tree` has disappeared | `rpm -q`, `dnf install` | 6 |
+| `cpu-hog` | no | Node very slow; a worker ignores a plain `kill` | `ps --sort=-%cpu`, `top`, `kill -9` | 7 |
+| `runaway-cron` | no | A file grows by one line every minute | `crontab -l`, `crontab -e` | 7 |
+| `crlf-script` | no | `bad interpreter: /bin/bash^M` | `cat -A`, `sed 's/\r$//'` | 8 |
+| `unset-guard` | no | Review: `rm -rf "$OUTDIR"/*` with OUTDIR unset | `${VAR:?}`, `set -u` | 8 |
+| `service-failed` | **yes** | Clock drifting, time service will not stay up | `journalctl`, config files | 8, 6 |
+
+"No" in the sudo column means the fix needs no sudo: the learner works as a normal user in `~/fault-lab/<name>/`. "Yes" exercises say so in their ticket.
 
 ## Answer key
 
@@ -24,7 +42,7 @@ Each entry lists what is planted, how to diagnose, the fix, and points for the d
 
 ### `disk-full`
 
-**Planted:** a 64 MB filesystem (loop-mounted, no reserved space) at `/data/app`, owned by carol. It holds `config.yml`, a legitimate 12 MB `logs/app-2026.log`, and a large `logs/core.dump.tmp` that fills the rest.
+**Planted:** a 64 MB filesystem (loop-mounted, no reserved space) at `/data/app`, owned by the learner who ran `sudo inject-fault`. It holds `config.yml`, a legitimate 12 MB `logs/app-2026.log`, and a large `logs/core.dump.tmp` that fills the rest.
 
 **Diagnose**
 
@@ -81,6 +99,33 @@ Each entry lists what is planted, how to diagnose, the fix, and points for the d
 - Accounts are local on each node (no LDAP in the lab), so the fix is needed on every affected node. Link this to why centralized identity matters.
 
 ---
+
+## Course exercises (days 1 to 5)
+
+The same shape as above: what is planted, the diagnosis, the fix. All of these live in `~/fault-lab/<name>/` and are fixed without sudo, except where marked. The exact ticket text and the fixed-check are in `inject-fault.sh`.
+
+| Exercise | Planted | Fix | Debrief point |
+|---|---|---|---|
+| `lost-errors` | `run-sim.sh` writes `RESULT:` to stdout and `ERROR:` to stderr; `results.txt` holds only the results | `./run-sim.sh > results.txt 2>&1`, or `2> errors.txt` | `>` only takes stream 1. `2>&1 > file` still shows errors on screen: order matters |
+| `hidden-bloat` | 80 MB in `.cache/` and `.conda/` of a folder limited to 20 MB; `data.csv` and `notes.txt` must stay | `du -sh .[!.]* * \| sort -h`, delete the dot folders | Caches hide in dot folders; do not delete the user's data |
+| `disk-full` | see above | remove `core.dump.tmp` | |
+| `dangling-link` | `scratch` is a symlink to `purged/noura`, which was deleted | `mkdir -p purged/noura`, or relink | A dangling link shows in `ls` but cannot be entered; `ls -l` shows the target |
+| `too-many-files` | 3000 empty files in `spool/` | `tar -czf spool.tar.gz spool`, verify with `tar -tzf`, then remove the files | Inodes, `df -i`, archives instead of many small files |
+| `log-hunt` | 80 job logs; some contain `CUDA out of memory`; four kinds of `ERROR` line with different frequencies (the answers are random each time) | `grep -l ... \| wc -l`; `grep -h ERROR \| sort \| uniq -c \| sort -rn \| head -1` | Count first, then dig in. The learner writes `answers.txt`; the check recomputes the truth from the logs |
+| `bulk-sed` | 30 `job_NN.sbatch`; three use `-t 24:00:00` instead of `--time=24:00:00` | `sed -i.bak` on the common form, then `grep -l 24:00:00` finds the three odd ones | Always verify a bulk edit; `.bak` files are the undo |
+| `group-access` (**sudo**) | user `sara` (in `hpc-users`), group `climate`, `/projects/climate` mode 2770 | `sudo usermod -aG climate sara` | `-a` matters: `-G` alone replaces her other groups (the check requires `hpc-users` to remain); the new group applies at next login |
+| `exec-denied` | `run-job.sh` mode 644 and `data.csv` mode 000 | `chmod u+x run-job.sh`, `chmod u+r data.csv` | Two separate problems; read the error each time |
+| `open-777` | `project/` and its files are mode 777 | `chmod -R o-rwx project` and `chmod 2770 project` | Least privilege; the setgid bit passes the group to new files |
+| `acl-leak` | `results.h5` has mode 640 plus an ACL entry for another lab user (or `nobody`) | `getfacl`, then `setfacl -x u:<user> results.h5` (or `-b`) | The `+` in `ls -l` means an ACL; `-x` removes one entry, `-b` all |
+| `ssh-modes` | a fake home with `.ssh/` mode 777, key and `authorized_keys` mode 666 | `chmod 700 .ssh`, `chmod 600` the key and `authorized_keys`, `chmod go-w` the home | sshd refuses keys when the modes are too open. The exercise uses a copy, so the real login cannot break |
+| `missing-tool` (**sudo**) | `dnf remove tree` | `sudo dnf install tree` | Needs internet; `rpm -q`, `rpm -ql` to confirm |
+| `cpu-hog` | `sim-worker.sh` runs as the learner in a busy loop and ignores SIGTERM | `ps aux --sort=-%cpu \| head`, then `kill -9 <PID>` | Signal 15 versus 9; the node stays usable (the VM has 1 CPU, so it feels slow) |
+| `runaway-cron` | a crontab line appends to `tick.log` every minute (marked `# hpc-lab fault`) | `crontab -e` and delete that line | Do not use `crontab -r` blindly: it removes every job. The learner's other jobs are left in place |
+| `crlf-script` | `backup.sh` has Windows line endings | `sed -i 's/\r$//' backup.sh` | `cat -A` shows `^M`; `dos2unix` is not installed by default |
+| `unset-guard` | `cleanup.sh` runs `rm -rf "$OUTDIR"/*` | `${OUTDIR:?OUTDIR is not set}` or `set -u` or an explicit test | With OUTDIR empty the line is `rm -rf /*`. The check never runs the real `rm`: it substitutes a function that only prints |
+
+---
+
 
 ## Chapter 10 - Containers (check-yourself answers)
 

@@ -56,15 +56,8 @@ while read -r use mount; do
 done < <(df -P -l -x tmpfs -x devtmpfs | awk 'NR>1 {print $5, $6}')
 [ "$full" -eq 0 ] && line OK "Disks" "no local filesystem is above 90% full"
 
-# ---- shared storage must answer (5 s limit, so a hung NFS mount cannot block us) ----
-for mount in $(findmnt -rn -t nfs,nfs4 -o TARGET); do
-  if timeout 5 df -P "$mount" >/dev/null 2>&1; then line OK "Mount $mount" "responds"
-  else line FAIL "Mount $mount" "does not answer within 5 s"; fi
-done
-
 # ---- services that exist on this node ---------------------------------------
-services="sshd chronyd munge slurmd slurmctld"
-[ "$(hostname -s)" = login ] && services="$services nfs-server"   # only the login node serves NFS
+services="sshd ssh chronyd chrony crond cron munge slurmd slurmctld"
 for svc in $services; do
   systemctl cat "$svc" >/dev/null 2>&1 || continue
   if systemctl is-active --quiet "$svc"; then line OK "Service" "$svc running"
