@@ -17,7 +17,7 @@ OpenMP threads share memory, so they stay on one node. MPI (Message Passing Inte
 - Chapters 1 to 5 are done, and Chapter 11 if you want the OpenMP background (the hybrid part uses it).
 - Both nodes are prepared and `parallel-verify` ends with `Result: PARALLEL READY` on each.
 - Take a snapshot: `vagrant snapshot save before-mpi`.
-- Become alice on `login` and make a work folder. Alice's home is on `/shared`, so both nodes see the same files, which is what MPI needs (same program path on every node):
+- Become alice on `login` and make a work folder. Every node has its own `/home/alice`, so the path `~/mpi` is the same on both nodes. MPI needs the program at the same path on every node, so you will copy it to `compute1` after each build (Part 2 shows how):
 
   ```bash
   sudo -iu alice
@@ -62,27 +62,33 @@ All four ranks run on this node, taking turns on one CPU.
 
 ## Part 2 - Passwordless SSH between nodes
 
-`mpirun` starts the ranks on another node by logging in over SSH. It cannot type a password, so it needs key-based login. Alice may already have a key from Chapter 3; make sure:
+`mpirun` starts the ranks on another node by logging in over SSH. It cannot type a password, so it needs key-based login. Alice may already have a key from Chapter 3; make sure the key exists and is installed on both nodes:
 
 ```bash
 [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519 -C alice@lab
-grep -qF "$(cat ~/.ssh/id_ed25519.pub)" ~/.ssh/authorized_keys 2>/dev/null || cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
-chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys ~/.ssh/id_ed25519
-ssh -o StrictHostKeyChecking=accept-new compute1 hostname
+ssh-copy-id -o StrictHostKeyChecking=accept-new alice@compute1    # asks for the password once: hpclab
+ssh-copy-id -o StrictHostKeyChecking=accept-new alice@login        # mpirun also logs in to login itself
+ssh compute1 hostname
 ssh login hostname
 ```
 
-Both commands must print a hostname without asking for anything. (The first time you connect to a host SSH asks about its fingerprint; the option accepts it, and you do the same for `login` itself, because `mpirun` will also log in there.) If a password is asked, go back to Chapter 3: the usual causes are permissions on `~/.ssh` and a missing key.
-
-Now see what the failure looks like. Temporarily hide the key and try to start a rank on the other node:
+The nodes do not share home folders, so the public key has to be installed in alice's account on each node: that is what `ssh-copy-id` does. The last two commands must print a hostname without asking for anything. Then define a small helper that copies your work folder to `compute1` (the nodes do not share files, so you run it after every build):
 
 ```bash
-mv ~/.ssh/authorized_keys ~/.ssh/authorized_keys.off
-mpirun --host compute1 -np 1 hostname
-mv ~/.ssh/authorized_keys.off ~/.ssh/authorized_keys
+push() { ssh compute1 'mkdir -p ~/mpi' && scp -q ~/mpi/* compute1:mpi/ && echo "copied to compute1"; }
 ```
 
-It stops at a password prompt or prints `ORTE was unable to reliably start one or more daemons`. Press `Ctrl-C` if it waits. Put the file back (the last line) before going on.
+(The first time you connect to a host SSH asks about its fingerprint; the option accepts it.) If a password is asked, go back to Chapter 3: the usual causes are permissions on `~/.ssh` and a missing key.
+
+Now see what the failure looks like. Temporarily hide alice's private key and try to start a rank on the other node:
+
+```bash
+mv ~/.ssh/id_ed25519 ~/.ssh/id_ed25519.off
+mpirun --host compute1 -np 1 hostname
+mv ~/.ssh/id_ed25519.off ~/.ssh/id_ed25519
+```
+
+It stops at a password prompt or prints `ORTE was unable to reliably start one or more daemons`. Press `Ctrl-C` if it waits. Put the key back (the last line) before going on.
 
 ## Part 3 - Two nodes: the hostfile
 
@@ -93,6 +99,7 @@ cat > hosts <<'EOT'
 login    slots=1
 compute1 slots=1
 EOT
+push                          # compute1 needs the same program at the same path
 mpirun --hostfile hosts -np 2 ./hello
 ```
 
@@ -159,6 +166,7 @@ int main(int argc, char **argv) {
 }
 EOT
 mpicc ring.c -o ring
+push
 mpirun --prefix /usr/lib64/openmpi --hostfile hosts --oversubscribe --map-by node -np 4 ./ring
 ```
 
@@ -190,6 +198,7 @@ int main(int argc, char **argv) {
 }
 EOT
 mpicc -O2 pi.c -o pi
+push
 mpirun --prefix /usr/lib64/openmpi --hostfile hosts --map-by node -np 1 ./pi
 mpirun --prefix /usr/lib64/openmpi --hostfile hosts --map-by node -np 2 ./pi
 ```
@@ -221,6 +230,7 @@ int main(int argc, char **argv) {
 }
 EOT
 mpicc -fopenmp hybrid.c -o hybrid
+push
 mpirun --prefix /usr/lib64/openmpi --hostfile hosts --map-by node -np 2 -x OMP_NUM_THREADS=2 ./hybrid
 ```
 
@@ -231,7 +241,7 @@ mpirun --prefix /usr/lib64/openmpi --hostfile hosts --map-by node -np 2 -x OMP_N
 ## Clean up
 
 ```bash
-cd ~ && rm -rf ~/mpi
+cd ~ && rm -rf ~/mpi && ssh compute1 'rm -rf ~/mpi'
 sed -i '/OMPI_MCA_/d' ~/.bashrc
 exit
 ```
@@ -260,9 +270,9 @@ Passwordless SSH to every node in the hostfile (`ssh node hostname`), and the ne
 SSH starts a non-login shell on the remote node, which has not loaded the module, so Open MPI is not in its `PATH`. Use `--prefix`, or set the path in a place that non-login shells read.
 </details>
 
-<details><summary>5. Why must alice's folder be on `/shared`?</summary>
+<details><summary>5. Why do you copy the program to `compute1` after every build?</summary>
 
-MPI runs the same executable on every node. The file must exist at the same path on each of them, and shared storage gives that.
+MPI runs the same executable on every node. The file must exist at the same path on each of them. The lab nodes do not share storage, so you copy it with `scp` (on a real cluster a shared filesystem does this for you).
 </details>
 
 ## If you are stuck

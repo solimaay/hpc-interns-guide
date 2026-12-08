@@ -18,7 +18,7 @@ Two questions come up all day on a shared system: who may touch this file, and w
 ## Part 1 - Reading permissions
 
 ```bash
-ls -ld /shared/project/proj-a
+ls -ld /projects/proj-a
 ```
 
 You see something like `drwxrws---. 2 root proj-a`. The first ten characters are the mode, in groups:
@@ -39,7 +39,7 @@ In short: `root` and members of `proj-a` have full access, nobody else has any. 
 `alice` and `bob` are in `proj-a`; `carol` is not. As alice, create a file in the project folder:
 
 ```bash
-sudo -iu alice bash -c 'touch /shared/project/proj-a/alice.txt; ls -l /shared/project/proj-a/alice.txt'
+sudo -iu alice bash -c 'touch /projects/proj-a/alice.txt; ls -l /projects/proj-a/alice.txt'
 ```
 
 The file is owned by `alice`, but its **group is `proj-a`**, not alice's own group. That is the setgid bit at work: new files inherit the directory's group, so the whole project can reach them.
@@ -47,28 +47,28 @@ The file is owned by `alice`, but its **group is `proj-a`**, not alice's own gro
 Can bob change alice's file?
 
 ```bash
-sudo -iu bob bash -c 'echo x >> /shared/project/proj-a/alice.txt; echo exit code $?'
+sudo -iu bob bash -c 'echo x >> /projects/proj-a/alice.txt; echo exit code $?'
 ```
 
 No: "Permission denied" and exit code 1. The file is `-rw-r--r--`, so the group may read but not write. alice opens it up to the group:
 
 ```bash
-sudo -iu alice bash -c 'chmod g+w /shared/project/proj-a/alice.txt; ls -l /shared/project/proj-a/alice.txt'
-sudo -iu bob bash -c 'echo x >> /shared/project/proj-a/alice.txt; echo exit code $?'
+sudo -iu alice bash -c 'chmod g+w /projects/proj-a/alice.txt; ls -l /projects/proj-a/alice.txt'
+sudo -iu bob bash -c 'echo x >> /projects/proj-a/alice.txt; echo exit code $?'
 ```
 
 Now `-rw-rw-r--` and bob's write works (exit code 0). `chmod g+w` means "for the **g**roup, **add** **w**rite". And carol?
 
 ```bash
-sudo -iu carol bash -c 'ls /shared/project/proj-a'
+sudo -iu carol bash -c 'ls /projects/proj-a'
 ```
 
-"Permission denied": she is not in `proj-a`, and others have no access. The same holds from `compute1` (try it). Permissions are decided on the server, using the numeric IDs from chapter 3.
+"Permission denied": she is not in `proj-a`, and others have no access. Permissions are decided by the numeric IDs from chapter 3, which are the same on `compute1` (try it there).
 
 Remove your test file:
 
 ```bash
-sudo rm /shared/project/proj-a/alice.txt
+sudo rm /projects/proj-a/alice.txt
 ```
 
 > **Least privilege.** `chmod 777` would make every problem go away, and creates a bigger one: everybody can change and delete everything. Give a group exactly the access it needs.
@@ -166,7 +166,7 @@ The setgid bit: files created inside get the directory's group instead of the cr
 
 <details><summary>2. A user says "Permission denied" in a project folder. What do you check, in order?</summary>
 
-`ls -ld` on the folder (owner, group, mode), `id <user>` (are they in that group?), then `ls -l` on the file. On NFS, check on the server.
+`ls -ld` on the folder (owner, group, mode), `id <user>` (are they in that group?), then `ls -l` on the file. 
 </details>
 
 <details><summary>3. When do you use `kill -9`?</summary>

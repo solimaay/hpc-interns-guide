@@ -29,7 +29,7 @@ run $SUDO passwd -S "$user"
 section "Storage"
 run df -hT -x tmpfs -x devtmpfs
 run df -i -x tmpfs -x devtmpfs
-run findmnt -t nfs,nfs4
+run findmnt -t ext4,xfs
 
 section "Node health"
 run uptime

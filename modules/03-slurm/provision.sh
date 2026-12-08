@@ -8,10 +8,12 @@
 # It does NOT install or start Slurm; the learner does that. It does:
 #   - enable the EPEL and CRB repositories
 #   - login node: build the Slurm packages (RPMs) from the official source, once (~10 minutes),
-#     into /shared/slurm-lab/rpms
+#     into /srv/hpc-lab/slurm-lab/rpms (a local folder; the compute node copies them over SSH)
 #   - create the 'slurm' and 'munge' accounts with the same IDs on every node
 #   - install munge with the SAME key on every node (not started)
-#   - login node: write slurm.conf.template and README.txt (the checklist) to /shared/slurm-lab/
+#   - login node: write slurm.conf.template and README.txt (the checklist) to /srv/hpc-lab/slurm-lab/
+#   - compute node: copy the packages, the template and the checklist from the login node
+#     (nodes share no storage; the copy uses scp as the lab user alice, password hpclab)
 #
 # Safe to run more than once.
 set -euo pipefail
@@ -22,18 +24,33 @@ SHA256=4680cafc82b0689865c885eb703441e7ebf764896c40fd03a50f2fcb60664f68   # from
 log() { echo "[slurm] $*"; }
 
 . /etc/hpc-lab-release
-STAGE="$LAB_SHARED/slurm-lab"
+STAGE="${LAB_STAGE:-/srv/hpc-lab}/slurm-lab"
 RPMS="$STAGE/rpms"
 KEY=/etc/munge/munge.key
 
 log "preparing $LAB_NODE ($LAB_ROLE)"
+
+# Nodes share no storage. A compute node copies what the login node staged, over SSH, as the lab user
+# alice (password hpclab, set by the base setup). The remote path is a glob-safe scp source.
+fetch() {   # fetch <remote path on login> <local directory>
+  command -v sshpass >/dev/null || dnf -y install sshpass >/dev/null
+  sshpass -p hpclab scp -q -r -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "alice@login:$1" "$2" \
+    || { echo "Could not copy $1 from the login node. Run this provisioner on login first."; exit 1; }
+}
 
 # ---- repositories -------------------------------------------------------------
 dnf -y install dnf-plugins-core epel-release >/dev/null
 dnf config-manager --set-enabled crb >/dev/null
 
 # ---- Slurm RPMs: built once on the login node ----------------------------------
-if [ "$LAB_ROLE" = login ]; then
+if [ "$LAB_ROLE" != login ]; then
+  mkdir -p "$RPMS"
+  fetch "$RPMS/*.rpm" "$RPMS/"
+  fetch "$STAGE/slurm.conf.template" "$STAGE/"
+  fetch "$STAGE/README.txt" "$STAGE/"
+  chmod 755 "$(dirname "$STAGE")" "$STAGE" "$RPMS"
+  log "copied the Slurm packages and the checklist from the login node"
+else
   mkdir -p "$RPMS"
   if ls "$RPMS"/slurm-"$VERSION"-*.rpm >/dev/null 2>&1; then
     log "Slurm $VERSION packages already built (skipping the build)"
@@ -52,7 +69,7 @@ if [ "$LAB_ROLE" = login ]; then
     rm -rf "$BUILD"
     log "built the packages into $RPMS"
   fi
-  chmod 755 "$STAGE" "$RPMS"; chmod 644 "$RPMS"/*.rpm
+  chmod 755 "$(dirname "$STAGE")" "$STAGE" "$RPMS"; chmod 644 "$RPMS"/*.rpm
 fi
 
 # ---- accounts with identical IDs on every node --------------------------------
@@ -67,11 +84,11 @@ if [ "$LAB_ROLE" = login ]; then
   [ -s "$KEY" ] || create-munge-key -f >/dev/null
   chown munge:munge "$KEY"; chmod 400 "$KEY"
   # Lab-only shortcut so the compute node can fetch the same key. A real cluster never leaves
-  # the key readable on shared storage. The checklist tells learners to delete it afterwards.
+  # the key readable by others. The checklist tells learners to delete it afterwards.
   install -m 0644 "$KEY" "$STAGE/munge.key"
 else
-  [ -s "$STAGE/munge.key" ] || { echo "No munge key in $STAGE. Run this on the login node first."; exit 1; }
-  install -m 0400 -o munge -g munge "$STAGE/munge.key" "$KEY"
+  KEYTMP="$(mktemp)"; fetch "$STAGE/munge.key" "$KEYTMP"
+  install -m 0400 -o munge -g munge "$KEYTMP" "$KEY"; rm -f "$KEYTMP"
 fi
 log "munge key in place (fingerprint $(sha256sum "$KEY" | cut -c1-12); it must match on every node)"
 
@@ -125,12 +142,12 @@ EOF
 CHECKLIST: build the Slurm cluster
 
 Already done: the munge key (same on every node), the 'slurm' and 'munge' accounts, the
-repositories, and the packages (in /shared/slurm-lab/rpms). slurm.conf.template is next to this file.
+repositories, and the packages (in /srv/hpc-lab/slurm-lab/rpms, on every node). slurm.conf.template is next to this file.
 
  1. Every node: start munge and test it.
         sudo systemctl enable --now munge
         munge -n | unmunge              (STATUS: Success)
- 2. Install the packages with dnf, from /shared/slurm-lab/rpms: 'slurm' plus the
+ 2. Install the packages with dnf, from /srv/hpc-lab/slurm-lab/rpms: 'slurm' plus the
     controller package on login, and 'slurm' plus the node package on the compute node.
  3. On a compute node run 'slurmd -C' and read RealMemory.
  4. Every node: create /etc/slurm, copy slurm.conf.template to /etc/slurm/slurm.conf,
@@ -143,7 +160,7 @@ repositories, and the packages (in /shared/slurm-lab/rpms). slurm.conf.template 
 If something fails, read /var/log/slurm/ and 'journalctl -u slurmctld' (or slurmd).
 The usual suspects: the clock, the munge key, name resolution.
 
-When the chapter is done, delete the staged key:  sudo rm /shared/slurm-lab/munge.key
+When the chapter is done, delete the staged key:  sudo rm /srv/hpc-lab/slurm-lab/munge.key   (on login)
 EOF
   chmod 644 "$STAGE/slurm.conf.template" "$STAGE/README.txt"
   log "wrote $STAGE/slurm.conf.template and $STAGE/README.txt"

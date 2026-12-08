@@ -40,35 +40,37 @@ id alice          # on compute1: the same UID and groups
 
 ## Part 2 - Why the UID must match
 
-Files store a **number**, not a name. NFS sends that number between nodes. If two nodes disagree about who owns number 2004, files end up in the wrong hands. See it happen. On `login`:
+Files store a **number**, not a name. Whenever a file moves between machines (a copy with `rsync -a`, a backup restored on another node), only the number travels. If two nodes disagree about who owns number 2004, files end up in the wrong hands. You can see the effect on one node. On `login`:
 
 ```bash
-sudo useradd -u 2004 -m -d /home/dave dave
-sudo -u dave touch /shared/scratch/dave.txt
-ls -l /shared/scratch/dave.txt
+sudo useradd -u 2004 -m dave
+sudo -u dave touch /tmp/dave.txt
+ls -l /tmp/dave.txt
 ```
 
-On `compute1`, which has never heard of `dave`:
+Now remove the account but not the file, the way it looks on a node that has never heard of `dave`:
 
 ```bash
-ls -l /shared/scratch/dave.txt
+sudo userdel dave
+ls -l /tmp/dave.txt
 id dave
 ```
 
-The owner shows up as `2004`, a bare number, and `id dave` says there is no such user. Give `compute1` the same user with the same UID:
+The owner shows up as `2004`, a bare number, and `id dave` says there is no such user. Give that number to someone else:
 
 ```bash
-sudo useradd -u 2004 -m -d /home/dave dave
-ls -l /shared/scratch/dave.txt
+sudo useradd -u 2004 -m erin
+ls -l /tmp/dave.txt
 ```
 
-Now the name `dave` appears. Had `compute1` given 2004 to someone else, that person would own dave's file. This is why clusters use central accounts or a strict UID plan (this lab uses a fixed plan).
+The file now belongs to `erin`, who never created it. This is why clusters use central accounts or a strict UID plan (this lab uses a fixed plan: `alice`, `bob` and `carol` have the same UID on every node).
 
-Clean up on **both** nodes, and remove the file on `login`:
+Clean up:
 
 ```bash
-sudo userdel -r dave           # on compute1, then on login
-sudo rm /shared/scratch/dave.txt      # on login
+sudo userdel -r erin
+sudo rm /tmp/dave.txt
+sudo rm -rf /home/dave
 ```
 
 ## Part 3 - Passwordless SSH
@@ -93,7 +95,11 @@ cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
 chmod 600 ~/.ssh/authorized_keys
 ```
 
-Alice's home directory is on `/shared`, so every node sees the same `~/.ssh`. On a cluster without shared homes you would copy the public key to each node (with `ssh-copy-id`). Here one `cat` is enough.
+Each node has its own local home directory, so `compute1` does not see alice's `~/.ssh` yet. Copy the public key there with `ssh-copy-id`; it asks for alice's password (`hpclab`) once:
+
+```bash
+ssh-copy-id compute1
+```
 
 > **Permissions matter.** SSH refuses keys when the private key or the `.ssh` directory can be read or written by others. `~/.ssh` should be `700` and the private key and `authorized_keys` `600`.
 
@@ -109,7 +115,7 @@ The first time, SSH asks `Are you sure you want to continue connecting?`. That i
 ssh compute1 'id -un; pwd'
 ```
 
-You are alice on `compute1`, in the same home directory.
+You are alice on `compute1`, in her home directory there (`/home/alice` on that node).
 
 ## Part 4 - Moving files
 
@@ -140,7 +146,7 @@ You are `vagrant` again. Run `lab-verify` on both nodes.
 
 <details><summary>1. `ls -l` on a compute node shows a file owned by `2004` instead of a name. What does that tell you?</summary>
 
-That node has no user with UID 2004 (or the UID differs from the node that created the file). UIDs must match on every node that shares storage.
+That node has no user with UID 2004 (or the UID differs from the node that created the file). UIDs must match on every node that files travel between.
 </details>
 
 <details><summary>2. Which key file do you copy to another machine, and which do you never share?</summary>
@@ -153,9 +159,9 @@ Copy the public key (`.pub`) into `authorized_keys`. Never share the private key
 Permissions on the home directory, `~/.ssh`, `authorized_keys` and the private key (too open means ignored), and that the public key is really in `authorized_keys` on the target. `ssh -v` shows what it tried.
 </details>
 
-<details><summary>4. Why did one `cat >> authorized_keys` on `login` work for `compute1`?</summary>
+<details><summary>4. Why did `ssh-copy-id` have to ask for a password?</summary>
 
-Because alice's home directory is on the shared filesystem, so both nodes read the same file.
+Because the key was not yet in `authorized_keys` on `compute1`, so SSH fell back to password login. After the key is installed there, no password is needed.
 </details>
 
 ## If you are stuck

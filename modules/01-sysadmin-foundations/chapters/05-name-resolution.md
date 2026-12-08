@@ -79,11 +79,10 @@ Run them for `login`:
 getent hosts login
 ping -c2 login
 timeout 3 bash -c '</dev/tcp/login/22' && echo 'port 22: open'
-timeout 3 bash -c '</dev/tcp/login/2049' && echo 'port 2049 (NFS): open'
 timeout 3 bash -c '</dev/tcp/login/9999' 2>&1 | head -1
 ```
 
-Port 22 (SSH) and 2049 (NFS) are open. Port 9999 prints `Connection refused`: the machine answered but nothing listens there. That is different from a **timeout** (no answer at all, often a firewall or a down host). `ss -tln` on the target lists what is listening (chapter 4); `sudo firewall-cmd --list-all` shows the firewall.
+Port 22 (SSH) is open. Port 9999 prints `Connection refused`: the machine answered but nothing listens there. That is different from a **timeout** (no answer at all, often a firewall or a down host). `ss -tln` on the target lists what is listening (chapter 4); `sudo firewall-cmd --list-all` shows the firewall.
 
 Try the same ladder against a name that does not exist (`getent hosts nosuchnode` stops at the first layer). The point of the ladder: the first layer that fails tells you where to look.
 

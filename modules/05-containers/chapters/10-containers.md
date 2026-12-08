@@ -28,7 +28,7 @@ A container runs a program together with everything it needs, in its own private
 - Images are pulled from a public registry. If you have no internet access, load the staged copy instead whenever a step pulls `rockylinux`:
 
   ```bash
-  podman load -i /shared/containers-lab/rockylinux-9.tar
+  podman load -i /srv/hpc-lab/containers-lab/rockylinux-9.tar
   ```
 
 ## Part 1 - What is a container?
@@ -113,16 +113,7 @@ Read the first line: container UID 0 is your UID, and the next range comes from 
 
 > **Docker comparison.** Docker's daemon runs as real root, so the same file would be owned by `root` on the host, and a container started with `-v /:/host` has full root access to the machine. This is the main reason HPC sites avoid Docker on shared nodes.
 
-Can a container use `/shared`? Try it on `compute1`, where `/shared` is an NFS mount. The provisioner turned on the SELinux boolean `virt_use_nfs` for this:
-
-```bash
-podman run --rm -v /shared/scratch:/data docker.io/library/rockylinux:9 sh -c 'echo from-container > /data/c-demo.txt'
-ls -ln /shared/scratch/c-demo.txt
-```
-
-It works, and the file belongs to your user ID again. Do not use `:Z` on NFS; relabeling does not work there.
-
-On `login` the same command is denied: there `/shared` is a plain local folder (the NFS *server* side), labelled `default_t`, and the NFS boolean does not apply. Do not relabel it with `:Z`; that would change the label of the whole export. Containers are meant to run on compute nodes anyway.
+One more rule about `:Z`: it relabels the folder **and everything in it**. Use it only on a small folder made for the container, never on a system directory such as `/etc` or on your whole home.
 
 ## Part 4 - Build your own image
 
@@ -150,14 +141,15 @@ Each line is a layer. Change the greeting in `hello.sh` and build again as `hell
 
 ## Part 5 - The same image on two nodes
 
-The image lives in your local store on `login`; `compute1` does not have it. Move it through shared storage:
+The image lives in your local store on `login`; `compute1` does not have it. The nodes share no storage, so copy it with `scp`. This is how you move an image between machines without a registry:
 
 ```bash
-podman save -o /shared/scratch/hello-1.tar hello:1       # login
+podman save -o ~/hello-1.tar hello:1                     # login
+scp ~/hello-1.tar compute1:                              # login: copy it over
 ```
 
 ```bash
-podman load -i /shared/scratch/hello-1.tar               # compute1
+podman load -i ~/hello-1.tar                             # compute1
 podman run --rm --hostname "$(hostname)" hello:1   # compute1
 ```
 
@@ -213,19 +205,19 @@ Only if you have built Slurm in Chapter 7; skip it otherwise. On `login`, as `va
 cat > ~/container-job.sh <<'EOS'
 #!/bin/bash
 #SBATCH --job-name=container-demo
-#SBATCH --output=/shared/scratch/%x-%j.out
+#SBATCH --output=/tmp/%x-%j.out
 # Load the image if this node does not have it yet (each node has its own image store).
-podman image exists docker.io/library/rockylinux:9 || podman load -q -i /shared/containers-lab/rockylinux-9.tar
+podman image exists docker.io/library/rockylinux:9 || podman load -q -i /srv/hpc-lab/containers-lab/rockylinux-9.tar
 podman run --rm --hostname "$(hostname)" docker.io/library/rockylinux:9 \
   sh -c 'echo "container on $(hostname): $(. /etc/os-release; echo $PRETTY_NAME)"'
 echo "job ran as $(id -un) on $(hostname)"
 EOS
 sbatch ~/container-job.sh
-squeue
-cat /shared/scratch/container-demo-*.out
+squeue                     # wait until the job leaves the list
+ssh compute1 'cat /tmp/container-demo-*.out'
 ```
 
-The output file is on `/shared` because your home directory is local to each node, and the job ran on `compute1`. The container ran on the compute node, started by Slurm as you, with no root daemon involved. Three things to notice: the job had to load the image itself, because each node keeps its own image store; rootless Podman needs `/run/user/<your UID>`, which normally exists only while you are logged in, so the provisioner turns on *lingering* for `vagrant` to keep it there (without it the job fails with `lstat /run/user/1000`, yet still shows `COMPLETED` if the last command succeeds, so always read the output file); and the job can only use what the node provides, so a missing image or a node without Podman fails the job, not the scheduler.
+The output file is on `compute1`, because that is where the job ran and the nodes share no storage; you read it with `ssh` (it needs the passwordless SSH from Chapter 3). The container ran on the compute node, started by Slurm as you, with no root daemon involved. Three things to notice: the job had to load the image itself, because each node keeps its own image store; rootless Podman needs `/run/user/<your UID>`, which normally exists only while you are logged in, so the provisioner turns on *lingering* for `vagrant` to keep it there (without it the job fails with `lstat /run/user/1000`, yet still shows `COMPLETED` if the last command succeeds, so always read the output file); and the job can only use what the node provides, so a missing image or a node without Podman fails the job, not the scheduler.
 
 > Many HPC sites do not allow Podman or Docker in jobs and offer Apptainer instead (it runs as the user and keeps the image in one file). The job script looks the same with `apptainer exec image.sif ...` in place of `podman run`.
 
@@ -236,9 +228,9 @@ On both nodes:
 ```bash
 podman rm -af
 podman rmi -af
-rm -f /shared/scratch/hello-1.tar /shared/scratch/c-demo.txt   # on compute1 the last one
+rm -f ~/hello-1.tar
 rm -rf ~/work ~/hello ~/job ~/container-job.sh
-rm -f /shared/scratch/container-demo-*.out
+rm -f /tmp/container-demo-*.out   # on compute1
 podman system df
 ```
 
@@ -266,7 +258,7 @@ No. It is a process sharing the host kernel: `uname -r` is the same inside and o
 
 <details><summary>2. A user mounts their folder into a container and gets "Permission denied", although they own it. What do you check?</summary>
 
-SELinux first (`ls -Z`, the audit log). The fix is the `:Z` option for a local folder; NFS needs the `virt_use_nfs` boolean instead.
+SELinux first (`ls -Z`, the audit log). The fix is the `:Z` option for a local folder.
 </details>
 
 <details><summary>3. A container running as root creates a file in a mounted folder. Who owns it on the host with rootless Podman? With Docker?</summary>
@@ -288,7 +280,7 @@ Docker needs a root daemon, and access to it is root access. Apptainer runs as t
 
 - `container-verify` names the missing piece.
 - `Error: ... newuidmap` or `cannot set up namespace`: the `vagrant` user has no subordinate ID range; run the provisioner again.
-- A pull hangs or fails: no internet or a registry limit. Use `podman load -i /shared/containers-lab/rockylinux-9.tar`.
+- A pull hangs or fails: no internet or a registry limit. Use `podman load -i /srv/hpc-lab/containers-lab/rockylinux-9.tar`.
 - To start over: `vagrant snapshot restore before-containers`.
 
 ## Next
