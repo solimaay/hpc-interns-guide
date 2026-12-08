@@ -25,14 +25,13 @@ Each line is tagged `[ OK ]`, `[WARN]`, `[FAIL]` or `[INFO]`. The last line is `
 | View | Items |
 |---|---|
 | Slurm | node state (if Slurm is installed and knows the node) |
-| Operating system | load per CPU, available memory, full disks, network mounts that stop answering, services that should be running, clock sync |
+| Operating system | load per CPU, available memory, full disks, services that should be running, clock sync |
 
 Thresholds: load above 1 per CPU warns and above 2 fails; available memory under 10% warns and under 5% fails; disks warn at 90% and fail at 98%.
 
 ## Good to know
 
 - **The login node is not a compute node.** On `login`, `node-health` says it is not known to Slurm. That is expected.
-- **A hung NFS mount** (for example `login` stopped exporting `/shared`) is reported as a failure after 5 seconds, without blocking the tool.
 - **Load average lags.** After a burst of work, the one-minute load stays high for a while.
 
 ## Try it

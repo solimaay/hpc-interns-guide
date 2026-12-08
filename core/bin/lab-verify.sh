@@ -31,18 +31,11 @@ done
 
 # clock
 if [ "$(timedatectl show -p NTPSynchronized --value)" = yes ]; then pass Clock synchronized
-else warn Clock "not synchronized" "sudo systemctl restart chronyd"; fi
+else warn Clock "not synchronized" "sudo systemctl restart ${LAB_SVC_TIME:-chronyd}"; fi
 
-# shared storage
-if [ "$LAB_ROLE" = login ]; then
-  systemctl is-active --quiet nfs-server && pass "NFS server" running \
-    || fail "NFS server" "not running" "sudo systemctl enable --now nfs-server"
-else
-  findmnt -t nfs,nfs4 "$LAB_SHARED" >/dev/null && pass "NFS mount" "$LAB_SHARED mounted" \
-    || fail "NFS mount" "$LAB_SHARED is not mounted" "sudo mount $LAB_SHARED (the login node must be up)"
-fi
-touch "$LAB_SHARED/scratch/.verify-$LAB_NODE" 2>/dev/null && pass "Shared write" "$LAB_SHARED/scratch is writable" \
-  || fail "Shared write" "cannot write to $LAB_SHARED/scratch" "check the NFS mount and its permissions"
+# project folder (local on every node)
+if [ -d "$LAB_PROJECT" ] && [ "$(stat -c %a "$LAB_PROJECT")" = 2770 ]; then pass "Project dir" "$LAB_PROJECT (mode 2770)"
+else warn "Project dir" "$LAB_PROJECT is missing or its mode is not 2770" "chapter 4 explains this folder; vagrant provision $LAB_NODE restores it"; fi
 
 # users
 for entry in alice:2001 bob:2002 carol:2003; do

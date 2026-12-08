@@ -28,14 +28,14 @@ It is safe to repeat. The login node takes about 10 minutes the first time, beca
 After it runs, every node has:
 
 - the repositories the build and munge need (EPEL and CRB),
-- on the login node, the Slurm packages (`.rpm` files) in `/shared/slurm-lab/rpms/`, which every node can read,
+- on the login node, the Slurm packages (`.rpm` files) in `/srv/hpc-lab/slurm-lab/rpms/` (the compute node copies them from the login node over SSH, because the nodes share no storage),
 - the `slurm` and `munge` accounts with the same IDs everywhere,
 - munge installed with the **same key** on every node, not started,
-- on the login node, `/shared/slurm-lab/` with a `slurm.conf.template` and a step-by-step `README.txt`.
+- on every node, `/srv/hpc-lab/slurm-lab/` with a `slurm.conf.template` and a step-by-step `README.txt`.
 
 ### 2. Follow the checklist
 
-Read `/shared/slurm-lab/README.txt` on the login node and work through it: start munge and prove it works across nodes, install the right packages on each side from `/shared/slurm-lab/rpms/` (the controller needs different ones from a compute node), read `slurmd -C` for the memory value, finish `slurm.conf`, create the directories, start the daemons, and run `sinfo` and `srun -N1 hostname`.
+Read `/srv/hpc-lab/slurm-lab/README.txt` on the login node and work through it: start munge and prove it works across nodes, install the right packages on each side from `/srv/hpc-lab/slurm-lab/rpms/` (the controller needs different ones from a compute node), read `slurmd -C` for the memory value, finish `slurm.conf`, create the directories, start the daemons, and run `sinfo` and `srun -N1 hostname`.
 
 If something fails, read the logs and look at the three usual suspects: the clock, the munge key and name resolution.
 
@@ -66,10 +66,10 @@ To change the version, edit `VERSION` and `SHA256` at the top of [provision.sh](
 
 ## Cleaning up
 
-The lab leaves a copy of the munge key on shared storage so the compute node can fetch it. A real cluster never does this. When the chapter is done, delete it on the login node:
+The lab leaves a readable copy of the munge key on the login node so the compute node can fetch it. A real cluster never does this. When the chapter is done, delete it on the login node:
 
 ```bash
-sudo rm /shared/slurm-lab/munge.key
+sudo rm /srv/hpc-lab/slurm-lab/munge.key
 ```
 
 ## Resources

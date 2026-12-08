@@ -34,7 +34,7 @@ else fail munge "munge -n | unmunge failed" "sudo systemctl enable --now munge; 
 
 # slurm.conf
 if [ ! -r "$CONF" ]; then
-  fail slurm.conf "$CONF is missing" "copy /shared/slurm-lab/slurm.conf.template there and edit it"
+  fail slurm.conf "$CONF is missing" "copy /srv/hpc-lab/slurm-lab/slurm.conf.template there and edit it"
 elif grep -v '^#' "$CONF" | grep -q CHANGE_ME; then
   fail slurm.conf "still contains CHANGE_ME" "run 'slurmd -C' on a compute node and use its RealMemory"
 else pass slurm.conf "found, CHANGE_ME replaced"; fi

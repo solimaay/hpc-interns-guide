@@ -14,9 +14,9 @@ This module has no tools or provisioner of its own. Everything it uses is set up
 
 | Item | Where | Used in |
 |---|---|---|
-| Shared storage | `login` exports `/shared` over NFS; compute nodes mount it | 1, 3, 4 |
-| Lab accounts | `alice`, `bob`, `carol` (same UID on every node), homes in `/shared/home` | 3, 4 |
-| Groups | `hpc-users` (all users), `proj-a` (alice and bob) with the project directory `/shared/project/proj-a` | 3, 4 |
+| Local storage | each node has its own disk; nothing is shared between nodes | 1 |
+| Lab accounts | `alice`, `bob`, `carol` (same UID on every node), local homes in `/home` | 3, 4 |
+| Groups | `hpc-users` (all users), `proj-a` (alice and bob) with the project directory `/projects/proj-a` on every node | 3, 4 |
 | Time sync | `chronyd` on every node | 2 |
 | Services | `systemd`, `crond`, `firewalld`, SELinux in enforcing mode | 2 |
 | Name resolution | cluster names in `/etc/hosts`, no DNS server | 5 |
@@ -25,13 +25,13 @@ The default password for the lab accounts is `hpclab` (see the security note in 
 
 ## Chapters
 
-### [Chapter 1 - Storage and the shared filesystem](chapters/01-storage.md)
+### [Chapter 1 - Storage and filesystems](chapters/01-storage.md)
 
-You find out where data lives and why a cluster shares it.
+You find out where data lives on a node and how to read and recover disk space.
 
 - Read disk and filesystem usage (`df`, `lsblk`, `du`, `findmnt`).
-- Follow a file from one node to another through the NFS export on `login`.
-- See what happens to a compute node when `/shared` is not mounted, and fix it.
+- Read inode and space usage, find what fills a filesystem, and fix a full disk.
+- Mount and unmount a filesystem, and see what hides underneath a mount point.
 
 ### [Chapter 2 - Time sync and services](chapters/02-time-and-services.md)
 
@@ -67,7 +67,7 @@ You learn how a node turns a name into an address.
 
 ## Check your work
 
-Run `lab-verify` on a node after each chapter. It checks hostname, name resolution, clock, NFS, shared writes and accounts, and prints what to do about each problem.
+Run `lab-verify` on a node after each chapter. It checks hostname, name resolution, clock, the project folder and accounts, and prints what to do about each problem.
 
 ## Reset
 

@@ -8,7 +8,7 @@
 set -u
 
 . /etc/hpc-lab-release 2>/dev/null || { echo "Not a lab node."; exit 1; }
-STAGE="$LAB_SHARED/containers-lab"
+STAGE="${LAB_STAGE:-/srv/hpc-lab}/containers-lab"
 IMAGE=docker.io/library/rockylinux:9
 
 fails=0
@@ -42,13 +42,9 @@ if command -v podman >/dev/null; then
   else fail "Run container" "could not run $IMAGE" "podman run --rm $IMAGE echo ok   (read the error; is $STAGE/rockylinux-9.tar there?)"; fi
 fi
 
-# SELinux boolean for NFS
-if [ "$(getsebool virt_use_nfs 2>/dev/null | awk '{print $3}')" = on ]; then pass SELinux "virt_use_nfs is on"
-else warn SELinux "virt_use_nfs is off, so containers cannot use /shared" "sudo setsebool -P virt_use_nfs 1"; fi
-
 # staged image
 if [ -s "$STAGE/rockylinux-9.tar" ]; then pass "Offline image" "$STAGE/rockylinux-9.tar"
-else warn "Offline image" "$STAGE/rockylinux-9.tar is missing" "run the provisioner on the login node"; fi
+else warn "Offline image" "$STAGE/rockylinux-9.tar is missing" "run the provisioner: vagrant provision $LAB_NODE --provision-with containers"; fi
 
 echo
 if [ "$fails" -gt 0 ]; then echo "Result: NOT READY ($fails failed)"; exit 1; fi

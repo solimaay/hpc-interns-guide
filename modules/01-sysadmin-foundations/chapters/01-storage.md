@@ -1,33 +1,31 @@
-# Chapter 1 - Storage and the shared filesystem
+# Chapter 1 - Storage and filesystems
 
-About 1 hour. You work on `login` and `compute1`.
+About 1 hour. You work on `login` (every node is the same plain Linux VM, so any node will do).
 
-A cluster is many computers that must see the same files. In this chapter you find out where data lives on a node, how the compute nodes get `/shared` from the login node, and what goes wrong when that link breaks.
+When a job fails with "No space left on device", or a user says "my files are gone", you need to know where data lives and how to read the disk. In this chapter you read disk usage, find what fills a filesystem, mount a filesystem yourself, and see what hides underneath a mount point.
 
 ## What you will learn
 
 - Read disk and filesystem usage with `lsblk`, `df`, `du` and `findmnt`.
-- Follow a file from one node to another through the NFS export on `login`.
-- See what happens to a compute node when `/shared` is not mounted, and fix it.
+- Tell "out of bytes" from "out of inodes" and find what filled the disk.
+- Mount and unmount a filesystem, and see what hides underneath a mount point.
 
 ## Before you start
 
-- Chapter 0 is done and `lab-verify` says `HEALTHY` on every node.
+- Chapter 0 is done and `lab-verify` says `HEALTHY`.
 - You have a snapshot to return to: `vagrant snapshot save clean`.
-- Open two terminals on your host, in the lab folder: one for `vagrant ssh login`, one for `vagrant ssh compute1`. You are the user `vagrant`, who can use `sudo`.
+- Open a terminal on your host, in the lab folder, and run `vagrant ssh login`. You are the user `vagrant`, who can use `sudo`.
 
-Commands are shown with the node they run on. Your numbers will differ; the shape of the output is what matters.
+Your numbers will differ; the shape of the output is what matters.
 
 ## Part 1 - Where does data live?
-
-On `login`:
 
 ```bash
 lsblk
 df -hT -x tmpfs -x devtmpfs
 ```
 
-`lsblk` lists the disks. You should see one disk (`vda`) split into a small `/boot` partition and one big partition that holds the root filesystem `/` and swap. `df -hT` lists the filesystems that are mounted, with their type (`xfs`) and how full they are. `-h` means "human readable" and `-x` leaves out the in-memory ones you do not care about.
+`lsblk` lists the disks. You should see one disk (`vda` or `sda`) split into a small `/boot` partition and one big partition that holds the root filesystem `/` and swap. `df -hT` lists the filesystems that are mounted, with their type (`xfs`) and how full they are. `-h` means "human readable" and `-x` leaves out the in-memory ones you do not care about.
 
 Now ask who is using the space. `du` adds up the size of a directory:
 
@@ -37,109 +35,80 @@ sudo du -h --max-depth=1 /var | sort -h | tail -4
 
 `sort -h` sorts human-readable sizes, so the biggest directory is last. Two rules for later: `df` tells you **which filesystem** is full, and `du` tells you **where inside it** the data is.
 
-## Part 2 - What is `/shared`?
+## Part 2 - Bytes and inodes
 
-Still on `login`:
+Every file needs an **inode** (its record: owner, mode, size) as well as space for its bytes. A filesystem can run out of either.
 
 ```bash
-findmnt /shared
-df -h /shared
-sudo exportfs -v
+df -i /
 ```
 
-`findmnt /shared` prints nothing. On the login node `/shared` is just a directory on the root filesystem, and `df` shows the root filesystem. `exportfs` shows why it matters: the login node **exports** `/shared` over NFS to the cluster's network (`192.168.x.0/24`).
+`IUse%` is the share of inodes in use. Millions of tiny files can use all the inodes while plenty of bytes are free, and then you get "No space left on device" with `df -h` showing the disk half empty. Whenever `df -h` looks fine and writes still fail, run `df -i`.
 
-Now on `compute1`:
+## Part 3 - Make and mount a small filesystem
+
+You can practice on a small disk made from a file, without touching the real disk:
 
 ```bash
-findmnt /shared
-df -h /shared
-showmount -e login
-grep shared /etc/fstab
+sudo dd if=/dev/zero of=/root/practice.img bs=1M count=64 status=none
+sudo mkfs.ext4 -q -F /root/practice.img
+sudo mkdir -p /mnt/practice
+sudo mount -o loop /root/practice.img /mnt/practice
+findmnt /mnt/practice
+df -h /mnt/practice
 ```
 
-Here `findmnt` shows a line with `login:/shared` and type `nfs4`, and `df` shows the **login node's** disk size under the name `login:/shared`. `showmount` lists what the server offers. The `/etc/fstab` line is what mounts it at boot (`_netdev` means "wait for the network first").
-
-So the same directory is really one directory, on `login`, shown on every node.
-
-## Part 3 - Follow a file across nodes
-
-On `login`:
+`findmnt` shows the mount and `df` shows a 64 MB filesystem of its own. Fill it and watch what happens:
 
 ```bash
-echo 'hello from login' > /shared/scratch/hello.txt
-ls -l /shared/scratch/hello.txt
+sudo chown vagrant: /mnt/practice
+dd if=/dev/zero of=/mnt/practice/big.bin bs=1M count=100
+df -h /mnt/practice
 ```
 
-On `compute1`:
+`dd` stops with "No space left on device" after about 60 MB. The filesystem is full, but the root disk is not: a full filesystem only breaks what lives on it. Free the space again with `rm /mnt/practice/big.bin` and check with `df -h`.
+
+## Part 4 - What hides under a mount point
+
+This is the problem users report as "my files are gone". Unmount the practice disk and write something into the empty mount point:
 
 ```bash
-cat /shared/scratch/hello.txt
-echo 'hello from compute1' >> /shared/scratch/hello.txt
+sudo umount /mnt/practice
+ls /mnt/practice
+findmnt /mnt/practice; echo "findmnt exit code: $?"
+echo 'written to the root disk' | sudo tee /mnt/practice/local.txt
 ```
 
-Back on `login`:
+`findmnt` finds nothing (exit code 1) and `local.txt` went to the **root disk**, because nothing is mounted there. Now mount the practice disk again:
 
 ```bash
-cat /shared/scratch/hello.txt
+sudo mount -o loop /root/practice.img /mnt/practice
+ls /mnt/practice
 ```
 
-You see both lines. One file, edited from two machines. `/shared/scratch` is open to everyone (mode `1777`, the same idea as `/tmp`), so any user can create files there.
-
-> **Try it, then think:** repeat Part 3 using `sudo` for the `echo` on `compute1`. It fails with "Permission denied", even though `sudo` makes you root. And `sudo touch /shared/scratch/x` works, but `ls -l` shows the file is owned by `nobody` (remove such a file with `sudo rm` on `login`). NFS maps root on a compute node to an unprivileged user (this is called *root squash*). That is why you fix permissions on the NFS server, not on the clients. You will meet it again in chapter 4.
-
-## Part 4 - When `/shared` is not mounted
-
-This is the problem users report as "my files are gone". On `compute1`:
+`local.txt` is not there. It still exists on the root disk, hidden underneath the mounted filesystem. Remove it so it cannot confuse anyone later:
 
 ```bash
-sudo umount /shared
-ls /shared
-findmnt /shared; echo "findmnt exit code: $?"
-df -h /shared
-```
-
-`/shared` is now empty, `findmnt` finds nothing (exit code 1) and `df` shows the **local** root disk instead of `login:/shared`. The files are not gone: they never left `login`.
-
-Now make the classic mistake. Write something while the share is unmounted:
-
-```bash
-sudo mkdir -p /shared/scratch
-echo 'written to the local disk' | sudo tee /shared/scratch/local.txt
-```
-
-Fix the mount, which uses the line in `/etc/fstab`:
-
-```bash
-sudo mount /shared
-ls /shared/scratch
-```
-
-You see `hello.txt` again, but **not** `local.txt`. It still exists on the local disk, hidden underneath the mounted share. Remove it so it cannot confuse anyone later:
-
-```bash
-sudo umount /shared
-sudo rm -rf /shared/scratch
-sudo mount /shared
+sudo umount /mnt/practice
+sudo rm /mnt/practice/local.txt
 ```
 
 The lesson: a mount point that is empty looks the same as a mount point that is not mounted. Always check with `findmnt` or `df`, not just `ls`.
 
 ## Clean up
 
-On `login`, remove the test file (root on `compute1` is squashed, so do it where the file lives, as the user who made it):
-
 ```bash
-rm /shared/scratch/hello.txt
+sudo rmdir /mnt/practice
+sudo rm /root/practice.img
 ```
 
-Run `lab-verify` on `login` and `compute1`. Both should say `HEALTHY`.
+Run `lab-verify`. It should say `HEALTHY`.
 
 ## Check yourself
 
-<details><summary>1. A user says their files disappeared on `compute1`. What is your first command?</summary>
+<details><summary>1. A user says their files disappeared. What is your first command?</summary>
 
-`findmnt /shared` (or `df -h /shared`). If it prints nothing, or `df` shows the local disk, the share is not mounted. Then check `/etc/fstab` and `showmount -e login`.
+`findmnt <directory>` (or `df -h <directory>`). If it prints nothing, or `df` shows the root disk instead of the expected one, the filesystem is not mounted. Then check `/etc/fstab`.
 </details>
 
 <details><summary>2. `df -h` shows a filesystem at 100%. Which command shows where the space went?</summary>
@@ -147,19 +116,19 @@ Run `lab-verify` on `login` and `compute1`. Both should say `HEALTHY`.
 `du -h --max-depth=1 <mount point> | sort -h`, repeated on the biggest directory until you find it.
 </details>
 
-<details><summary>3. Why does `sudo touch /shared/home/x` fail on `compute1` but work on `login`?</summary>
+<details><summary>3. Writes fail with "No space left on device" but `df -h` shows 40% used. What has run out?</summary>
 
-On the NFS server `login`, root is root. On a client, NFS squashes root to an unprivileged user (`nobody`), so the server refuses to give it special rights in a directory only root may write to. (In the open `/shared/scratch` the same `sudo touch` succeeds, but the new file is owned by `nobody`, not root.)
+Inodes. Check with `df -i`. The usual cause is millions of tiny files; pack them into an archive (`tar`) or delete them.
 </details>
 
-<details><summary>4. After you remount `/shared`, a file you wrote while it was unmounted has vanished. Where is it?</summary>
+<details><summary>4. After you mount a disk, a file you wrote while it was unmounted has vanished. Where is it?</summary>
 
-On the local disk, underneath the mount point. Unmount to see it again.
+On the disk underneath, hidden by the mount. Unmount to see it again.
 </details>
 
 ## If you are stuck
 
-- `/shared` will not mount: check `showmount -e login` from `compute1`. If it fails, the problem is on `login` (`systemctl status nfs-server`).
+- `mount` says the mount point does not exist: create it with `sudo mkdir -p`.
 - Something looks wrong and you cannot undo it: restore the snapshot: `vagrant snapshot restore clean`.
 
 ## Next
